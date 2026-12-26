@@ -5,14 +5,15 @@
 })(this, function () {
   // ---------- 규칙 값: 여기 숫자를 바꾸면 게임에 바로 반영됩니다 ----------
   const RULE = {
-    playSec: 1620, turnSec: 20, lateCash: 10, // 게임 시간 27분, 한 차례 평균 20초로 라운드 수를 정함 (8조 10라운드, 7조 11라운드). lateCash: 첫 순서보다 늦을 때마다 더 받는 시작 자금
-    dice: 3, startCash: 150, buildCost: 20,
+    playSec: 1620, turnSec: 20, lateCash: 12, // 게임 시간 27분, 한 차례 평균 20초로 라운드 수를 정함 (8조 10라운드, 7조 11라운드). lateCash: 첫 순서보다 늦을 때마다 더 받는 시작 자금
+    dice: 2, startCash: 150, buildCost: 20,
     capitalPay: [0, -10, 0, 10, 10, 20, 40], // 주사위 1~6, 땅·건물 1개당
     comBase: 20, comBaseLate: 15, comPer: 5, neutralPay: 8,
     quizBonus: 20, guestBonus: 5, nuke: 10, crisis: 10, rescue: 30, maxMembers: 4,
     landValue: .8, // 자산을 셀 때 땅값을 쳐 주는 비율
-    guessLine: 10, guessBonus: 1, // 기다리는 조의 예측: 주사위 합이 10 이하인지 11 이상인지
-    speeds: { standard: { order: 15, lineup: 9, event: 10, roll: 8, act: 20, vote: 14, result: 4, quizResult: 7 }, quick: { order: 12, lineup: 7, event: 6, roll: 8, act: 20, vote: 14, result: 3, quizResult: 7 } }
+    guessBonus: 1, // 기다리는 조의 예측: 주사위 합이 짝수인지 홀수인지
+    showRoll: 3, // 주사위가 구르고 말이 움직이는 것을 보여 주는 시간(초)
+    speeds: { standard: { pay: 8, fixed: 4, order: 15, lineup: 9, event: 10, roll: 8, act: 20, vote: 14, result: 4, quizResult: 7 }, quick: { pay: 8, fixed: 3.5, order: 12, lineup: 7, event: 6, roll: 8, act: 20, vote: 14, result: 3, quizResult: 7 } }
   };
   const GUIDE = 6; // 규칙 설명 화면 수
   const L = (k, name, price, short) => ({ k, name, price, short: short || name });
@@ -89,7 +90,7 @@
     n = Math.max(2, Math.min(8, n | 0));
     return {
       code, speed: RULE.speeds[speed] ? speed : 'standard', together: together !== false, phase: 'lobby', page: 0, round: 0, rounds: 0, cur: -1, step: 'lobby', v: 1, made: now, deadline: 0, left: 0, endAt: 0, endLeft: 0,
-      own: CELLS.map(() => -1), bld: CELLS.map(() => 0), used: [[], [], []], deck: [[], [], []], event: null, card: null, quiz: null, bets: {}, nextBets: {}, hist: [],
+      own: CELLS.map(() => -1), bld: CELLS.map(() => 0), used: [[], [], []], deck: [[], [], []], event: null, card: null, quiz: null, lap: null, bets: {}, nextBets: {}, hist: [],
       teams: Array.from({ length: n }, (_, i) => ({ id: i, code: code + (i + 1), members: [], pos: 0, cash: RULE.startCash, camp: null, skip: false, free: 0, rescued: false, picked: false, roll: null, first: null, tie: [], moved: 0, turn: -1, roller: null, resting: false, pay: null, task: null, log: [], quizLog: [0, 0], hits: [0, 0], guess: null }))
     };
   }
@@ -129,7 +130,7 @@
   }
   function fixRoller(r) { // 담당 학생이 끊기면 다음 조원이 굴린다
     if (r.step === 'order') return r.teams.forEach(t => { if (!t.first) assign(t); });
-    const t = active(r); if (t && r.step === 'roll' && !t.roll) assign(t);
+    const t = active(r); if (t && (r.step === 'roll' && !t.roll || r.step === 'pay' && !r.lap.die)) assign(t);
   }
   function assign(t) {
     const m = t.members[t.turn];
@@ -145,7 +146,7 @@
   const find = (r, token) => { for (const t of r.teams) for (const m of t.members) if (m.token === token) return { t, m }; return null; };
 
   const go = (r, step, now, sec) => { r.step = step; r.total = (sec || RULE.speeds[r.speed][step]) * 1000; r.deadline = now + r.total; bump(r); };
-  const clear = r => { r.card = null; r.quiz = null; r.teams.forEach(t => { t.roll = null; t.moved = 0; t.pay = null; t.task = null; t.log = []; t.resting = false; t.roller = null; t.guess = null; }); };
+  const clear = r => { r.lap = null; r.card = null; r.quiz = null; r.teams.forEach(t => { t.roll = null; t.moved = 0; t.pay = null; t.task = null; t.log = []; t.resting = false; t.roller = null; t.guess = null; }); };
   function begin(r, now) {
     const T = Math.max(1, r.teams.filter(t => t.members.length).length);
     r.rounds = Math.max(6, Math.min(18, Math.floor(RULE.playSec / (T * RULE.turnSec))));
@@ -153,7 +154,7 @@
     r.teams.forEach(t => { if (t.members.length) t.turn = 0; }); go(r, 'order', now); fixRoller(r);
     if (!r.teams.some(t => online(t).length)) r.deadline = now + 2000;
   }
-  // 시작 순서: 조마다 주사위 3개를 굴려 합이 큰 조부터. 동점인 조끼리는 주사위 1개를 자동으로 더 굴린다
+  // 시작 순서: 조마다 주사위를 굴려 합이 큰 조부터. 동점인 조끼리는 주사위 1개를 자동으로 더 굴린다
   const throwDice = () => Array.from({ length: RULE.dice }, die), sum = a => a.reduce((x, y) => x + y, 0);
   function rank(ts, key) {
     const by = {}; ts.forEach(t => (by[key(t)] = by[key(t)] || []).push(t));
@@ -200,10 +201,10 @@
   }
   const betBox = r => r.step === 'roll' ? r.bets : r.nextBets;
   function settleBets(r, t, d) { // 조원 다수가 고른 쪽이 맞으면 보너스, 동점이면 먼저 고른 쪽
-    if (!r.together) return; const right = d <= RULE.guessLine ? 'low' : 'high';
+    if (!r.together) return; const right = d % 2 ? 'odd' : 'even';
     r.teams.forEach(x => {
       const a = Object.values(r.bets[x.id] || {}); if (x === t || !a.length) return;
-      const n = a.filter(v => v === 'low').length, pick = n * 2 === a.length ? a[0] : n * 2 > a.length ? 'low' : 'high';
+      const n = a.filter(v => v === 'even').length, pick = n * 2 === a.length ? a[0] : n * 2 > a.length ? 'even' : 'odd';
       x.hits[1]++; x.guess = { pick, ok: pick === right };
       if (pick === right) { x.hits[0]++; money(x, RULE.guessBonus, `${t.id + 1}조 주사위 예측 적중`); }
     });
@@ -211,12 +212,17 @@
   function doRoll(r, t) {
     if (t.roll) return;
     t.roll = throwDice(); const d = sum(t.roll); t.moved = d; settleBets(r, t, d); let p = t.pos + d;
-    if (p >= CELLS.length) { p -= CELLS.length; salary(r, t); }
+    if (p >= CELLS.length) { // 출발 칸에 멈춰 수입을 받은 뒤 남은 칸을 간다
+      p -= CELLS.length;
+      if (t.camp) { const u = units(r, t); r.lap = { camp: t.camp, n: u.n, m: u.m, base: comBase(r), to: p, die: null }; p = 0; } else salary(r, t);
+    }
     t.pos = p; bump(r);
   }
-  function salary(r, t) {
-    const { n, m } = units(r, t); let amt = 0, d = null;
-    if (t.camp === 'cap') { d = die(); amt = n * RULE.capitalPay[d]; money(t, amt, `한 바퀴 수입: 주사위 ${d}, 1개당 ${signed(RULE.capitalPay[d])} × ${n}개`); }
+  function startPay(r, now) { go(r, 'pay', now, RULE.speeds[r.speed][r.lap.camp === 'cap' ? 'pay' : 'fixed']); fixRoller(r); if (r.lap.camp === 'cap' && !online(active(r)).length) r.deadline = now + 1000; }
+  function endPay(r, now) { const t = active(r); salary(r, t, r.lap.die); t.pos = r.lap.to; enterAct(r, now); }
+  function salary(r, t, d = null) {
+    const { n, m } = units(r, t); let amt = 0;
+    if (t.camp === 'cap') { amt = n * RULE.capitalPay[d]; money(t, amt, `한 바퀴 수입: 주사위 ${d}, 1개당 ${signed(RULE.capitalPay[d])} × ${n}개`); }
     if (t.camp === 'com') { amt = comBase(r) + RULE.comPer * n; money(t, amt, `한 바퀴 수입: 기본 ${comBase(r)} + ${RULE.comPer} × ${n}개`); }
     if (m) money(t, RULE.neutralPay * m, `비동맹국 수입: ${RULE.neutralPay} × ${m}곳`);
     if (t.camp) { t.pay = { camp: t.camp, die: d, amt, n }; r.hist.push({ round: r.round, team: t.id, camp: t.camp, amt }); }
@@ -254,11 +260,11 @@
   }
   const vote = (kind, title, opts, cell) => ({ kind, title, opts, cell, votes: {}, done: null });
   function enterAct(r, now) {
-    const t = active(r); doRoll(r, t); const i = t.pos, c = CELLS[i];
+    const t = active(r), i = t.pos, c = CELLS[i];
     if (isLand(c) && r.own[i] >= 0 && r.own[i] !== t.id) payToll(r, t, i);
     if (c.k === 'nuke') money(t, -RULE.nuke, '핵 위기: 군비 지출');
     if (c.k === 'wall') { t.skip = true; t.log.push({ text: '베를린 장벽 도착, 다음 차례 쉼', amt: null }); }
-    if (c.k === 'key') { drawCard(r, t); r.quiz = { ...pickQuiz(r, r.card.hide), ans: {}, sc: null }; return go(r, 'act', now); }
+    if (c.k === 'key') { drawCard(r, t); r.quiz = { ...pickQuiz(r, r.card.hide), ans: {}, sc: null }; return go(r, 'act', now, RULE.speeds[r.speed].act + 2); } // 2초는 카드가 뒤집히는 시간
     if (isLand(c) && r.own[i] < 0) {
       if (canBuy(r, t, i)) t.task = vote('buy', `${eul(c.name)} 살까요?`, [{ v: 'yes', label: `산다 (${c.price})` }, { v: 'no', label: '사지 않는다' }], i);
       else t.log.push({ text: `${c.name}: ${whyNot(r, t, i)}`, amt: null });
@@ -315,8 +321,12 @@
   }
   function finish(r) { r.phase = 'over'; r.step = 'over'; r.deadline = 0; clear(r); bump(r); }
   function next(r, now) {
+    const show = now + RULE.showRoll * 1000, t = active(r); // 시간이 다 되면 자동으로 굴리되, 구르는 모습은 보여 준다
+    if (r.step === 'order' && r.teams.some(x => x.members.length && !x.first)) { r.teams.forEach(x => { if (x.members.length && !x.first) x.first = throwDice(); }); r.deadline = show; return bump(r); }
+    if (r.step === 'roll' && !t.roll) { doRoll(r, t); r.deadline = show; return bump(r); }
+    if (r.step === 'pay' && r.lap.camp === 'cap' && !r.lap.die) { r.lap.die = die(); r.deadline = show; return bump(r); }
     if (r.step === 'order') lineup(r, now); else if (r.step === 'lineup') { r.endAt = now + RULE.playSec * 1000; startRound(r, now); }
-    else if (r.step === 'event') nextTurn(r, now); else if (r.step === 'roll') enterAct(r, now); else if (r.step === 'act') resolve(r, now); else if (r.step === 'result') nextTurn(r, now);
+    else if (r.step === 'event') nextTurn(r, now); else if (r.step === 'roll') r.lap ? startPay(r, now) : enterAct(r, now); else if (r.step === 'pay') endPay(r, now); else if (r.step === 'act') resolve(r, now); else if (r.step === 'result') nextTurn(r, now);
   }
   const answering = r => r.teams.filter(x => x.id === r.cur || r.together);
   function allDone(r) {
@@ -328,10 +338,11 @@
   function act(r, token, msg, now) {
     const f = find(r, token); if (!f || r.phase !== 'play') return; const { t, m } = f, mine = t.id === r.cur, k = t.task;
     if (msg.t === 'roll' && r.step === 'order' && t.roller === m.nick && !t.first) {
-      t.first = throwDice(); bump(r); if (r.teams.every(x => x.first || !online(x).length)) r.deadline = Math.min(r.deadline, now + 2000);
+      t.first = throwDice(); bump(r); if (r.teams.every(x => x.first || !online(x).length)) r.deadline = Math.min(r.deadline, now + 2500);
     }
-    if (msg.t === 'roll' && r.step === 'roll' && mine && t.roller === m.nick && !t.roll) { doRoll(r, t); r.deadline = Math.min(r.deadline, now + 2500); }
-    if (msg.t === 'guess' && !mine && (msg.v === 'low' || msg.v === 'high')) {
+    if (msg.t === 'roll' && r.step === 'roll' && mine && t.roller === m.nick && !t.roll) { doRoll(r, t); r.deadline = now + RULE.showRoll * 1000; }
+    if (msg.t === 'roll' && r.step === 'pay' && mine && t.roller === m.nick && r.lap.camp === 'cap' && !r.lap.die) { r.lap.die = die(); r.deadline = now + RULE.showRoll * 1000; bump(r); }
+    if (msg.t === 'guess' && !mine && (msg.v === 'even' || msg.v === 'odd')) {
       const g = guessFor(r); if (g == null || g === t.id) return;
       const box = betBox(r), a = box[t.id] = box[t.id] || {}; if (a[m.nick] !== msg.v) { a[m.nick] = msg.v; bump(r); } return;
     }
@@ -357,8 +368,8 @@
     const f = token ? find(r, token) : null, open = r.step === 'result', q = r.quiz && QUIZ[r.quiz.s][r.quiz.i];
     const who = r.quiz ? answering(r) : [], gf = r.phase === 'play' || r.phase === 'paused' ? guessFor(r) : null, bx = r.round ? betBox(r) : {}, all = Object.values(bx).flatMap(a => Object.values(a));
     return {
-      v: r.v, code: r.code, phase: r.phase, page: r.page, step: r.step, round: r.round, rounds: r.rounds, cur: r.cur, order: order(r), stage: STAGE[stageOf(r)], late: stageOf(r) === 2, together: r.together, event: r.event, card: r.card && { name: r.card.name, text: r.card.text, fx: r.card.fx }, own: r.own, bld: r.bld, hist: r.hist,
-      left: r.phase === 'paused' ? r.left : Math.max(0, r.deadline - now), total: r.total || 0, game: r.phase === 'paused' ? r.endLeft : r.endAt - now, campMax: cap(r), guess: gf == null ? null : { team: gf, low: all.filter(x => x === 'low').length, high: all.filter(x => x === 'high').length },
+      v: r.v, code: r.code, phase: r.phase, page: r.page, step: r.step, round: r.round, rounds: r.rounds, cur: r.cur, order: order(r), stage: STAGE[stageOf(r)], late: stageOf(r) === 2, together: r.together, event: r.event, card: r.card && { name: r.card.name, text: r.card.text, fx: r.card.fx }, lap: r.lap, own: r.own, bld: r.bld, hist: r.hist,
+      left: r.phase === 'paused' ? r.left : Math.max(0, r.deadline - now), total: r.total || 0, game: r.phase === 'paused' ? r.endLeft : r.endAt - now, campMax: cap(r), guess: gf == null ? null : { team: gf, even: all.filter(x => x === 'even').length, odd: all.filter(x => x === 'odd').length },
       quiz: q && { q: q.q, o: q.o, p: q.p, a: open ? q.a : null, why: open ? q.why : null, got: who.reduce((s, x) => s + Object.keys(r.quiz.ans[x.id] || {}).length, 0), of: who.reduce((s, x) => s + online(x).length, 0), sc: r.quiz.sc },
       teams: r.teams.map(t => {
         const k = t.task, u = units(r, t);

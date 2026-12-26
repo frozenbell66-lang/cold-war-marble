@@ -37,7 +37,7 @@ function paintBoard(v, us) {
     put(e, land ? `<i>${v.bld[i] ? '<span class="house"></span>' : ''}</i><b>${c.short}</b><small>${c.price}</small>${w >= 0 ? `<span class="own">${w + 1}조</span>` : ''}` : ICON[c.k] + (c.k === 'key' ? '' : `<span>${c.name}</span>`));
   });
   const box = $('#toks'); if (!box) return;
-  v.teams.forEach(t => { if (!t.members.length) return; let e = $('#k' + t.id); if (!e) { e = document.createElement('div'); e.id = 'k' + t.id; e.className = 'tok' + (t.id === us ? ' us' : ''); e.style.cssText = o(t.id); e.textContent = t.id + 1; box.append(e); if (shown[t.id] == null) shown[t.id] = t.pos; place(t.id, v); } });
+  v.teams.forEach(t => { if (!t.members.length) return; let e = $('#k' + t.id); if (!e) { e = document.createElement('div'); e.id = 'k' + t.id; e.className = 'tok' + (t.id === us ? ' us' : ''); e.style.cssText = o(t.id); e.textContent = t.id + 1; box.append(e); if (shown[t.id] == null) shown[t.id] = t.pos; place(t.id, v); } e.dataset.camp = t.camp || ''; });
 }
 function place(id, v) {
   const e = $('#k' + id); if (!e) return; const p = shown[id], [x, y] = xy(p), same = v.teams.filter(t => t.members.length && shown[t.id] === p).map(t => t.id), n = same.length, k = same.indexOf(id);
@@ -79,6 +79,17 @@ function coins(n, at) {
   for (let i = 0; i < m; i++) add('coin ' + (n > 0 ? 'in' : 'out'), x + (Math.random() - .5) * b.width * .7, y, `--dx:${(Math.random() - .5) * 180}px;--dy:${120 + Math.random() * 90}px;animation-delay:${i * 45}ms`, '', 1700);
   at.classList.remove('gain', 'loss'); void at.offsetWidth; at.classList.add(n > 0 ? 'gain' : 'loss');
 }
+// 차례 순서: 끝난 조는 흐리게, 지금 차례인 조는 크게
+function orderBar(v, us) {
+  const at = v.order.indexOf(v.cur);
+  return `<ol class="turns" aria-label="차례 순서">${v.order.map((i, j) => `<li class="${i === v.cur ? 'cur' : j < at ? 'past' : ''} ${i === us ? 'us' : ''}" ${i === v.cur ? 'aria-current="step"' : ''}>${num(i)}<b>${i + 1}조</b><small>${i === v.cur ? '진행 중' : i === us ? '우리 조' : j < at ? '끝남' : ''}</small></li>`).join('')}</ol>`;
+}
+// 진영 현황: 학생, TV, 교사 화면에 같은 모양으로 나온다
+function campBox(v, us) {
+  const ts = v.teams.filter(t => t.members.length || t.camp), none = ts.filter(t => !t.camp), chip = t => `<li class="${t.id === us ? 'us' : ''}">${num(t.id)}<span>${t.id + 1}조</span></li>`;
+  return `<div class="camps">${['cap', 'com'].map(k => { const a = ts.filter(t => t.camp === k); return `<section class="${k}"><h3>${CAMP[k]} <span>${a.length}/${v.campMax}</span></h3><ul>${a.map(chip).join('')}</ul></section>`; }).join('')}${none.length ? `<section class="none"><h3>진영 미정</h3><ul>${none.map(chip).join('')}</ul></section>` : ''}</div>`;
+}
+const joinCard = j => EVT({ name: '진영이 모두 정해졌습니다', text: `${CAMP[j.full]} 자리가 모두 찼습니다.`, fx: `${j.teams.map(i => i + 1 + '조').join(', ')}: ${CAMP[j.to]} 진영에 자동 가입` });
 const flip = c => `<div class="flip"><div class="turnr"><div class="back">${ICON.key}<b class="big">황금열쇠</b></div>${EVT(c)}</div></div>`;
 
 // ---------- 연결: 서버 방식과 체험판 방식 ----------
@@ -108,8 +119,8 @@ function remote() {
 function local() { // 체험판: 이 화면 안에서 다른 조와 조원을 컴퓨터가 맡는다
   let r; const NAMES = ['지우', '서준', '하은', '민재', '유나', '도윤', '수아', '시우', '예린', '건우', '채원', '태오', '나연', '현서', '준호', '소율', '지안', '은찬', '다인', '하준', '가온', '세아', '윤호', '아린', '재희', '로운', '해나', '주원', '선우'];
   const reset = () => {
-    r = E.createRoom('4821', 8, 'quick', Date.now(), true); let k = 0; shown = {};
-    [4, 4, 4, 4, 4, 3, 3, 3].forEach((n, i) => { for (let j = 0; j < n; j++) { const mine = !i && !j; E.join(r, i, mine ? '나' : NAMES[k++], mine ? 'me' : i + '-' + j); if (!mine) r.teams[i].members[j].bot = true; } });
+    r = E.createRoom('4821', 6, 'quick', Date.now(), true); let k = 0; shown = {};
+    [5, 5, 5, 5, 5, 4].forEach((n, i) => { for (let j = 0; j < n; j++) { const mine = !i && !j; E.join(r, i, mine ? '나' : NAMES[k++], mine ? 'me' : i + '-' + j); if (!mine) r.teams[i].members[j].bot = true; } });
     E.control(r, 'guide', Date.now(), { page: 0 });
   };
   reset(); let seen = -1;
@@ -118,7 +129,6 @@ function local() { // 체험판: 이 화면 안에서 다른 조와 조원을 �
     if (r.phase !== 'play') return; const t = r.teams[r.cur], chance = p => sure || Math.random() < p;
     if (r.step === 'order') r.teams.forEach(x => x.members.forEach(m => { if (m.bot && chance(.2)) E.act(r, m.token, { t: 'roll' }, now); }));
     if ((r.step === 'roll' || r.step === 'pay') && t) t.members.forEach(m => { if (m.bot && chance(.45)) E.act(r, m.token, { t: 'roll' }, now); });
-    r.teams.forEach(x => x.members.forEach(m => { if (m.bot && chance(.12)) E.act(r, m.token, { t: 'guess', v: Math.random() < .5 ? 'even' : 'odd' }, now); }));
     if (r.step !== 'act' || !t) return; const k = t.task;
     if (k) t.members.forEach(m => { if (m.bot && k.votes[m.nick] == null && chance(.4)) E.act(r, m.token, { t: 'vote', v: k.opts[k.kind === 'extra' || Math.random() < .85 && k.opts.length < 3 ? 0 : Math.random() * k.opts.length | 0].v }, now); });
     if (r.quiz) r.teams.forEach(x => x.members.forEach(m => { if (m.bot && chance(.16)) E.act(r, m.token, { t: 'quiz', v: Math.random() < .65 ? E.QUIZ[r.quiz.s][r.quiz.i].a : Math.random() * 4 | 0 }, now); }));
@@ -157,10 +167,10 @@ const gbar = (c, n, l) => `<li><span>${l}</span><span class="gb ${c}"><i style="
 const GUIDE = [
   ['한 조가 말 하나를 함께 움직입니다', v => `<div class="gfirst"><div>${GLOBE}</div><div><div class="gtoks">${v.teams.map(t => num(t.id)).join('')}</div><ul class="gl"><li>세계는 자본주의 진영과 공산주의 진영으로 나뉘어 있습니다.</li><li>조별로 돌아가며 세계를 돌고, 나라 땅을 사서 자산을 늘립니다.</li><li>끝났을 때 <b>현금 + 땅값의 ${R.landValue * 100}% + 건물값</b>이 가장 큰 조가 이깁니다.</li></ul></div></div>`],
   ['우리 조 차례에는 이렇게 합니다', () => `<ol class="gs"><li><span class="dice">${[2, 5].map(die).join('')}</span><b>굴리기</b><p>담당 조원 한 명이 주사위 ${R.dice}개를 굴립니다. 담당은 차례마다 바뀝니다.</p></li><li><span class="gv"><i>산다</i><i>산다</i><i class="n">안 산다</i></span><b>투표하기</b><p>땅을 살지, 건물을 지을지 다수결로 정합니다. 동점이면 주사위를 굴린 조원의 표를 따릅니다.</p></li><li><span class="big gn">+20</span><b>결과 보기</b><p>돈의 변화를 확인하면 다음 조로 넘어갑니다.</p></li></ol><p class="gnote">시작할 때 모든 조가 주사위 ${R.dice}개를 굴려, 큰 수가 나온 조부터 차례로 돕니다. 첫 조의 시작 자금은 ${R.startCash}만 원이고, 순서가 하나 늦을 때마다 ${R.lateCash}만 원을 더 받습니다.</p>`],
-  ['첫 땅이 우리 진영을 정합니다', v => `<div class="g3"><section class="cap">${tag('cap')}${cellPic(28)}<p>사면 자본주의 진영. 공산주의 땅은 살 수 없습니다.</p></section><section class="com">${tag('com')}${cellPic(30)}<p>사면 공산주의 진영. 자본주의 땅은 살 수 없습니다.</p></section><section class="non">${tag('non')}${cellPic(29)}<p>어느 진영이든 살 수 있습니다. 한 바퀴마다 ${R.neutralPay}만 원을 줍니다.</p></section></div><p class="gnote">한 진영에는 최대 ${v.campMax}개 조까지 들어갈 수 있습니다.</p>`],
+  ['첫 땅이 우리 진영을 정합니다', v => `<div class="g3"><section class="cap">${tag('cap')}${cellPic(28)}<p>사면 자본주의 진영. 공산주의 땅은 살 수 없습니다.</p></section><section class="com">${tag('com')}${cellPic(30)}<p>사면 공산주의 진영. 자본주의 땅은 살 수 없습니다.</p></section><section class="non">${tag('non')}${cellPic(29)}<p>어느 진영이든 살 수 있습니다. 한 바퀴마다 ${R.neutralPay}만 원을 줍니다.</p></section></div><p class="gnote">한 진영에는 최대 ${v.campMax}개 조까지 들어갈 수 있습니다. 한쪽이 모두 차면 남은 조는 다른 진영에 자동으로 가입합니다.</p>`],
   ['한 바퀴 돌 때마다 수입이 다릅니다', () => `<div class="g2"><section><h3>${tag('cap')} 땅의 수 × 주사위 운</h3><ul class="gbars">${[1, 2, 3, 4, 5, 6].map(d => gbar('cap', R.capitalPay[d] * 3, '주사위 ' + d)).join('')}</ul><p>출발 칸을 지날 때 직접 주사위를 굴립니다. 많이 벌 수도, 잃을 수도 있습니다.</p></section><section><h3>${tag('com')} 언제나 정해진 금액</h3><ul class="gbars">${gbar('com', R.comBase + R.comPer * 3, '항상')}</ul><p>안정적이지만 크게 벌지는 못합니다.</p><p>기본 ${R.comBase}에 땅 하나마다 ${R.comPer}만 원을 더합니다.</p></section></div><p class="gnote">땅 3개를 가졌을 때의 예입니다 (단위: 만 원). 건물은 땅 1개로 칩니다.</p>`],
   ['도착한 칸에 따라 일이 생깁니다', () => `<ul class="gc"><li>${cellPic(28)}<p><b>다른 조의 땅</b>땅값의 절반을 통행료로 냅니다. 같은 진영이면 다시 절반입니다.</p></li><li>${cellPic(21, 'house')}<p><b>우리 땅</b>${R.buildCost}만 원에 건물을 짓습니다. 정할 일이 없는 차례에도 지을 수 있습니다.</p></li><li>${cellPic(3)}<p><b>황금열쇠</b>냉전 사건 카드를 뽑고 퀴즈를 풉니다.</p></li><li>${cellPic(8)}<p><b>베를린 장벽</b>다음 차례를 쉽니다.</p></li><li>${cellPic(24)}<p><b>핵 위기</b>군비로 ${R.nuke}만 원을 냅니다.</p></li><li>${cellPic(16)}<p><b>비동맹 회의</b>원하는 비동맹국으로 이동합니다.</p></li></ul>`],
-  ['퀴즈를 풀고 주사위를 예측합니다', v => `<div class="gq"><div class="gans"><i>정답</i><i>정답</i><i>정답</i><i class="n">오답</i></div><p class="big">4명 중 3명 정답이면 +${R.quizBonus * 3 / 4}</p></div><ul class="gl"><li>차례인 조는 맞힌 비율만큼 최대 ${R.quizBonus}만 원을 받습니다.</li>${v.together ? `<li><b>기다리는 조도 함께 풉니다.</b> 최대 ${R.guestBonus}만 원을 받습니다.</li><li><b>기다리는 동안 다른 조의 주사위 합이 짝수일지 홀수일지 예측합니다.</b> 조원 다수가 고른 쪽이 맞으면 ${R.guessBonus}만 원을 받습니다.</li>` : ''}<li>돈이 떨어지면 구제금을 한 번 받아 ${R.rescue}만 원으로 다시 시작합니다.</li><li>연결이 끊기면 같은 코드와 닉네임으로 다시 들어오면 됩니다.</li></ul>`]
+  ['퀴즈는 조원이 각자 풉니다', v => `<div class="gq"><div class="gans"><i>정답</i><i>정답</i><i>정답</i><i class="n">오답</i></div><p class="big">4명 중 3명 정답이면 +${R.quizBonus * 3 / 4}</p></div><ul class="gl"><li>차례인 조는 맞힌 비율만큼 최대 ${R.quizBonus}만 원을 받습니다.</li>${v.together ? `<li><b>기다리는 조도 함께 풉니다.</b> 최대 ${R.guestBonus}만 원을 받습니다.</li>` : ''}<li>돈이 떨어지면 구제금을 한 번 받아 ${R.rescue}만 원으로 다시 시작합니다.</li><li>연결이 끊기면 같은 코드와 닉네임으로 다시 들어오면 됩니다.</li></ul>`]
 ];
 const page = (v, p) => `<h1>${GUIDE[p][0]}</h1><div class="gbody">${GUIDE[p][1](v)}</div>`;
 const dots = p => `<span class="dots" aria-label="${p + 1}/${GUIDE.length}">${GUIDE.map((_, i) => `<i class="${i === p ? 'on' : ''}"></i>`).join('')}</span>`;
@@ -198,12 +208,12 @@ function student(v) {
   }
   if (v.phase === 'guide') return guide(v);
   if (v.phase === 'over') { frame('send', endHTML()); endPaint(v, t); return; }
-  frame('stu', `<div class="stu"><header class="top" id="tp"></header><div class="brd">${boardHTML()}</div><div style="display:grid;gap:12px"><section class="panel" id="pn"><p id="net" class="err"></p><div id="who"></div><div class="clock"><span id="sp"></span><span class="bar"><span></span></span><span class="sec"></span></div><div id="kc"></div><div id="ac" style="display:grid;gap:12px"></div><p id="vt" class="note"></p><div id="bt"></div><ul id="mt" class="mates"></ul></section><section class="panel" id="in"></section></div><div id="pz"></div></div>`);
+  frame('stu', `<div class="stu"><header class="top" id="tp"></header><div id="od"></div><div class="brd">${boardHTML()}</div><div style="display:grid;gap:12px"><section class="panel" id="pn"><p id="net" class="err"></p><div id="who"></div><div class="clock"><span id="sp"></span><span class="bar"><span></span></span><span class="sec"></span></div><div id="kc"></div><div id="ac" style="display:grid;gap:12px"></div><p id="vt" class="note"></p><ul id="mt" class="mates"></ul></section><div id="cp"></div><section class="panel" id="in"></section></div><div id="pz"></div></div>`);
   $('#pn').className = 'panel' + (mine ? ' turn' : '');
   put('#tp', `${num(t.id)}<span class="big">${t.id + 1}조</span>${tag(t.camp)}${t.free ? `<span class="tag" style="--c:#17181c">통행료 면제 ${t.free}회</span>` : ''}<span class="big cash" id="ca"></span><button data-help="0">규칙</button>`);
   showCash();
   put('#who', v.cur < 0 ? '' : mine ? '<p class="big whose">우리 조 차례</p>' : `<p class="big whose">${num(a.id)} ${a.id + 1}조 차례</p><p>${waitText(v, t.id)}</p>${REMOTE ? '' : '<button data-ctl="skip">우리 조 차례로 건너뛰기</button>'}`);
-  put('#sp', now(v)); put('#mt', mates(t, mine && (v.step === 'roll' || v.step === 'pay' && v.lap.camp === 'cap') || v.step === 'order' && !t.first ? t.roller : ''));
+  put('#sp', now(v)); put('#mt', mates(t, mine && (v.step === 'roll' || v.step === 'pay' && v.lap.camp === 'cap' && v.lap.n) || v.step === 'order' && !t.first ? t.roller : ''));
   let h = '', vt = '';
   if (v.step === 'order') h = t.first ? `${rolling(t.first)}<h2 class="after">합 ${total(t.first)}</h2><p>다른 조가 굴리기를 기다립니다. 합이 큰 조부터 시작합니다.</p>` : t.roller === me.nick ? '<h2>우리 조의 시작 순서를 정합니다</h2><button class="roll go" data-act="roll">주사위 굴리기</button><p>합이 큰 조부터 시작합니다.</p>' : `<h2>${esc(t.roller || '조원')}의 차례입니다</h2><p>주사위를 굴려 시작 순서를 정합니다. 합이 큰 조부터 시작합니다.</p>`;
   else if (v.step === 'lineup') h = `<h2>우리 조는 ${v.order.indexOf(t.id) + 1}번째로 시작합니다</h2><p>시작 자금은 <b>${t.cash}만 원</b>입니다.</p>${lineupHTML(v)}`;
@@ -222,16 +232,12 @@ function student(v) {
       if (v.step === 'result') h = (mine ? `<h2>${a.resting ? '이번 차례는 쉽니다' : place.name}</h2>${logs(a)}` : `<h2>${a.id + 1}조, ${place.name}</h2>${logs(a)}${changes(t)}`) + (v.quiz ? h : '');
     }
   }
-  put('#kc', v.card ? flip({ ...v.card, fx: mine ? v.card.fx : other(v.card.fx, a) }) : '');
-  put('#ac', h); put('#vt', vt); put('#bt', betHTML(v, t, me, mine));
+  put('#kc', v.card ? flip({ ...v.card, fx: mine ? v.card.fx : other(v.card.fx, a) }) : v.joined ? joinCard(v.joined) : '');
+  put('#ac', h); put('#vt', vt);
   const own = v.own.map((w, i) => w === t.id ? `<span class="tag ${E.CELLS[i].k}">${E.CELLS[i].name}${v.bld[i] ? ' + 건물' : ''}</span>` : '').join('');
+  put('#od', v.step === 'order' ? '' : orderBar(v, t.id)); put('#cp', campBox(v, t.id));
   put('#in', `<h2>한 바퀴 수입</h2>${income(v, t)}<h2>우리 땅</h2><div class="lands">${own || '<span class="note">아직 없습니다.</span>'}</div>`);
   paintBoard(v, t.id);
-}
-function betHTML(v, t, me, mine) {
-  if (t.guess && v.step === 'roll') return `<div class="bet after"><b>${t.guess.ok ? `예측 적중 +${R.guessBonus}` : '예측이 빗나갔습니다'}</b><p>우리 조의 선택: ${t.guess.pick === 'even' ? '짝수' : '홀수'}</p></div>`;
-  if (!v.guess || mine || v.guess.team === t.id) return '';
-  return `<div class="bet"><b>${v.step === 'roll' ? '지금' : '다음 차례'} ${v.guess.team + 1}조의 주사위 합은?</b><div class="opts two">${[['even', '짝수'], ['odd', '홀수']].map(([k, l]) => `<button data-act="guess" data-v="${k}" class="${me.bet === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
 }
 const total = a => a.reduce((x, y) => x + y, 0), now = v => (v.round ? `${v.round}/${v.rounds} ` : '') + STEP[v.step];
 const lineupHTML = v => `<ol class="line">${v.order.map((i, k) => { const t = v.teams[i]; return `<li><b>${k + 1}</b>${num(i)}<span>${t.first ? `합 ${total(t.first)}${t.tie.length ? `, 동점 추가 ${t.tie.join(', ')}` : ''}` : ''}</span><b>${t.cash}만 원</b></li>`; }).join('')}</ol>`;
@@ -240,7 +246,8 @@ const changes = t => t.log.length ? `<div class="chg"><b>우리 조의 변화</b
 const moveText = (v, a) => `${a.moved}칸 이동, ${v.lap ? '출발 칸을 지나며 수입을 받습니다' : E.CELLS[a.pos].name}`;
 const payTable = (n, hit) => `<div class="pay">${[1, 2, 3, 4, 5, 6].map(d => `<div class="${hit === d ? 'hit later' : ''}"><small>${d}</small>${sg(PAY[d] * n)}</div>`).join('')}</div>`;
 function payHTML(v, a, me) { // 한 바퀴를 돌아 수입을 받는 화면
-  const l = v.lap, non = l.m ? `<p class="note">비동맹국 ${l.m}곳에서 ${l.m * R.neutralPay}만 원을 더 받습니다.</p>` : '';
+  const l = v.lap; if (l.camp === 'cap' && !l.n) return '<h2>한 바퀴를 돌았습니다</h2><p>아직 우리 진영의 땅이 없어 수입이 없습니다. 자본주의 진영은 땅이 있어야 돈을 벌 수 있습니다.</p>';
+  const non = l.m ? `<p class="note">비동맹국 ${l.m}곳에서 ${l.m * R.neutralPay}만 원을 더 받습니다.</p>` : '';
   if (l.camp === 'com') return `<h2>한 바퀴를 돌았습니다</h2><p class="big sum up">+${l.base + l.n * R.comPer}만 원</p><p>공산주의 진영은 주사위 없이 정해진 금액을 받습니다. 기본 ${l.base} + 땅과 건물 ${l.n}개 × ${R.comPer}</p>${non}`;
   const n = l.die ? PAY[l.die] * l.n : 0;
   return `<h2>한 바퀴를 돌았습니다</h2><p>자본주의 진영은 수입 주사위를 굴립니다. 땅과 건물 ${l.n}개</p>${payTable(l.n, l.die)}` + (l.die ? `${rolling([l.die])}<p class="big sum after ${n < 0 ? 'dn' : n ? 'up' : ''}">${sg(n)}만 원</p>${non}` : me ? '<button class="roll go" data-act="roll">수입 주사위 굴리기</button>' : `<p><b>${esc(a.roller || '조원')}</b> 학생이 굴립니다.</p>`);
@@ -269,7 +276,7 @@ function tv(v) {
   }
   if (v.phase === 'guide') return guide(v);
   if (v.phase === 'over') { frame('tend', endHTML()); endPaint(v); return; }
-  frame('tv', `<div class="tv"><div class="bwrap">${boardHTML(true)}</div><div class="side"><p id="net" class="err"></p><section class="rank"><h3>조별 자산 (현금 + 땅값 ${R.landValue * 100}% + 건물)</h3><div id="rk"></div></section>${chartBox}<div id="cs"></div></div><div id="pz"></div></div>`);
+  frame('tv', `<div class="tv"><div class="bwrap">${boardHTML(true)}</div><div class="side"><p id="net" class="err"></p><section class="rank"><h3>조별 자산 (현금 + 땅값 ${R.landValue * 100}% + 건물)</h3><div id="rk"></div></section><div id="cp"></div>${chartBox}<div id="cs"></div></div><div id="pz"></div></div>`);
   put('#mh', `<div class="plate"><span class="big">${v.round ? v.stage : '시작 순서'}</span><p>${v.round ? `${v.round}/${v.rounds}라운드 · ${STEP[v.step]}` : '합이 큰 조부터 시작합니다'}</p></div><span class="big sec"></span>`);
   const t = v.teams[v.cur]; let h = '', kc = '', mq = '';
   if (v.step === 'order') h = `<ul class="first">${v.order.map(i => `<li id="fo${i}"></li>`).join('')}</ul>`;
@@ -279,18 +286,18 @@ function tv(v) {
     const c = E.CELLS[t.pos], k = t.task;
     h = `<div class="now"><p class="big">${num(t.id)} ${t.id + 1}조 차례</p>`;
     if (v.step === 'roll') h += t.roll ? `${rolling(t.roll)}<p class="after"><b>${moveText(v, t)}</b></p>` : `<p><b>${esc(t.roller || '조원')}</b>이(가) 주사위를 굴립니다</p>`.replace('이(가)', ' 학생이');
-    if (v.guess && v.step === 'roll') h += `<p>예측: 짝수 ${v.guess.even}명, 홀수 ${v.guess.odd}명</p>`;
     else if (v.step === 'pay') h += payHTML(v, t);
     else if (v.step === 'act' && k) h += `<p><b>${k.title}</b></p><p>${Object.keys(k.votes).length}명 투표함</p>`;
     else if (v.step === 'result') h += logs(t);
     h += '</div>';
     if (v.card && !(v.quiz && v.step === 'result')) kc = flip({ ...v.card, fx: other(v.card.fx, t) });
+    if (v.joined) kc = joinCard(v.joined);
     if (v.quiz) mq = `<div class="now"><p><b>${v.quiz.q}</b></p><div class="tq">${v.quiz.o.map((x, i) => `<span class="${i === v.quiz.a ? 'good' : ''}">${x}</span>`).join('')}</div><p>${v.step === 'act' ? `${v.quiz.of}명 중 ${v.quiz.got}명 답함` : v.quiz.why}</p></div>`;
   }
   put('#mc', h); put('#kc', kc); put('#mq', mq);
   if (v.step === 'order') v.order.forEach(i => { const x = v.teams[i]; put('#fo' + i, num(i) + (x.first ? `${rolling(x.first)}<b class="big after">${total(x.first)}</b>` : `<span>${esc(x.roller || '조원')} 학생이 굴립니다</span>`)); });
   put('#ms', v.step === 'order' ? '' : v.order.map(i => { const at = v.order.indexOf(v.cur), j = v.order.indexOf(i); return `<li class="${i === v.cur ? 'cur' : j < at ? 'past' : ''}">${num(i)}</li>`; }).join(''));
-  put('#cs', codeStrip(v)); put('#rk', rankHTML(v)); chart(v); paintBoard(v, v.cur);
+  put('#cp', campBox(v)); put('#cs', codeStrip(v)); put('#rk', rankHTML(v)); chart(v); paintBoard(v, v.cur);
 }
 const codeStrip = v => `<section class="strip"><h3>입장 코드${REMOTE ? ` <span>${esc(location.host)}</span>` : ''}</h3><ul>${v.teams.map(t => `<li>${num(t.id)}<b>${t.code}</b></li>`).join('')}</ul></section>`;
 const codes = v => v.teams.map(t => `<li><div class="c">${num(t.id)}<span class="big">${t.code}</span></div><p>${t.members.map(m => esc(m.nick)).join(', ') || '기다리는 중'}</p></li>`).join('');
@@ -298,7 +305,7 @@ const endHTML = () => `<div class="end"><header><h1 id="wn"></h1><p id="wd"></p>
 function endPaint(v, mine) {
   const r = ranked(v), top = r.filter(t => t.asset === r[0].asset);
   put('#wn', `1991년 소련 해체, ${top.map(t => t.id + 1 + '조').join('·')} 우승`);
-  put('#wd', mine ? `우리 ${mine.id + 1}조는 자산 ${mine.asset}으로 ${r.filter(t => t.asset > mine.asset).length + 1}위입니다. 퀴즈는 ${mine.quizLog[1]}번 답해 ${mine.quizLog[0]}번 맞혔습니다.${mine.hits[1] ? ` 주사위 예측은 ${mine.hits[1]}번 중 ${mine.hits[0]}번 맞혔습니다.` : ''}` : '소련이 여러 나라로 나뉘며 냉전 체제가 막을 내렸습니다.');
+  put('#wd', mine ? `우리 ${mine.id + 1}조는 자산 ${mine.asset}으로 ${r.filter(t => t.asset > mine.asset).length + 1}위입니다. 퀴즈는 ${mine.quizLog[1]}번 답해 ${mine.quizLog[0]}번 맞혔습니다.` : '소련이 여러 나라로 나뉘며 냉전 체제가 막을 내렸습니다.');
   put('#rk', rankHTML(v));
   put('#av', '<h2>진영별 한 바퀴 수입</h2>' + ['cap', 'com'].map(c => { const a = v.hist.filter(h => h.camp === c).map(h => h.amt); return `<p style="padding:.4em 0">${tag(c)} ${a.length ? `평균 <b>${Math.round(a.reduce((x, y) => x + y, 0) / a.length)}</b>, 가장 적을 때 <b>${Math.min(...a)}</b>, 가장 많을 때 <b>${Math.max(...a)}</b>` : '기록 없음'}</p>`; }).join('') + '<p class="note">이 게임은 실제 경제를 단순하게 만든 모형입니다.</p>');
   chart(v);
@@ -307,19 +314,20 @@ function endPaint(v, mine) {
 let sure = 0;
 const TALK = ['조마다 자기 번호와 색을 확인하게 해 주세요.', '차례가 짧으니 도착하면 바로 투표하도록 안내해 주세요.', '첫 땅을 사기 전에 조원끼리 진영을 상의하게 해 주세요.', '두 수입 방식 중 어느 쪽이 나을지 예상해 보게 해 주세요.', '통행료와 건물 칸을 짚어 주세요. 나머지는 하면서 익힐 수 있습니다.', '질문을 받은 뒤 게임을 시작하세요.'];
 function teacher(v) {
-  frame('tea', `<div class="tea"><h1>교사 조종</h1><p id="net" class="err" style="min-height:0"></p><div class="box"><div class="clock"><span id="sp"></span><span class="bar"><span></span></span><span class="sec"></span></div><p id="gt"></p><div id="ct" class="ctl"></div>${REMOTE ? `<p>TV에서 <b>${esc(location.host)}/tv</b>를 열고 방 번호 <b class="big" style="font-size:28px">${v.code}</b>번을 입력하세요.</p>` : '<p class="note">체험판에서는 위 탭의 학생·TV 화면이 함께 움직입니다. 실제 수업에서는 이 화면을 선생님 휴대폰에 따로 띄웁니다.</p>'}</div><ul id="tm" class="tm"></ul></div>`);
+  frame('tea', `<div class="tea"><h1>교사 조종</h1><p id="net" class="err" style="min-height:0"></p><div class="box"><div class="clock"><span id="sp"></span><span class="bar"><span></span></span><span class="sec"></span></div><p id="gt"></p><div id="ct" class="ctl"></div>${REMOTE ? `<p>TV에서 <b>${esc(location.host)}/tv</b>를 열고 방 번호 <b class="big" style="font-size:28px">${v.code}</b>번을 입력하세요.</p>` : '<p class="note">체험판에서는 위 탭의 학생·TV 화면이 함께 움직입니다. 실제 수업에서는 이 화면을 선생님 휴대폰에 따로 띄웁니다.</p>'}</div><div id="cp"></div><ul id="tm" class="tm"></ul></div>`);
   put('#sp', v.phase === 'lobby' ? '입장 대기 중' : v.phase === 'guide' ? `규칙 설명 ${v.page + 1}/${GUIDE.length}` : v.phase === 'over' ? '게임 종료' : `${now(v)}${v.phase === 'paused' ? ' (일시정지)' : ''}`);
   const b = (c, l, k) => `<button data-ctl="${c}" class="${k || ''}">${l}</button>`;
   put('#ct', v.phase === 'lobby' ? `<button class="go" data-ctl="guide" data-page="0">규칙 설명 시작</button>` + b('start', '설명 없이 바로 시작') + b('leave', '방 닫기') : v.phase === 'guide' ? guideCtl(v) : v.phase === 'over' ? (REMOTE ? b('leave', '새 방 만들기', 'go') : b('reset', '처음부터 다시', 'go')) : (v.phase === 'paused' ? b('resume', '계속하기', 'go') : b('pause', '일시정지', 'go') + b('next', '다음 단계로')) + b('end', sure ? '한 번 더 누르면 종료' : '게임 종료', 'danger'));
   $('#ct').className = v.phase === 'guide' ? 'gf' : 'ctl';
   put('#gt', v.phase === 'guide' ? `<b>${GUIDE[v.page][0]}</b><br>${TALK[v.page]}` : v.round && v.phase !== 'over' ? `남은 게임 시간 약 <b>${Math.max(0, Math.ceil(v.game / 60000))}분</b>, 지금 <b>${v.cur < 0 ? '시기 소개' : v.cur + 1 + '조 차례'}</b>` : '');
+  put('#cp', v.round || v.phase === 'over' ? campBox(v) : '');
   put('#tm', v.teams.map(t => `<li class="t"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">${num(t.id)}<b>${t.code}</b>${v.round ? `${tag(t.camp)}<b style="margin-left:auto">${t.asset}</b>` : ''}</div><ul class="mates">${t.members.map(m => `<li class="${m.on ? '' : 'off'}">${esc(m.nick)}${REMOTE ? `<button data-ctl="kick" data-team="${t.id}" data-nick="${esc(m.nick)}">내보내기</button>` : ''}</li>`).join('') || '<span class="note">아직 없음</span>'}</ul></li>`).join(''));
 }
 // 입장 화면
 function forms(msg) {
   const M = esc(msg || '');
   if (mode === 'student') { frame('login', `<div class="login"><div><h1>냉전<br>브루마블</h1><p style="margin-top:14px;font-size:18px">두 진영으로 나뉜 세계에서 조원과 함께 말 하나를 움직입니다.</p></div><form id="f"><label for="code">조 코드 (5자리)<input id="code" inputmode="numeric" maxlength="5" autocomplete="off" required></label><label for="nick">닉네임 (8자까지)<input id="nick" maxlength="8" autocomplete="off" required></label><p class="err" id="er"></p><button class="go">입장하기</button><p class="note">연결이 끊기면 같은 코드와 닉네임으로 다시 들어오세요.</p></form></div>`); }
-  else if (mode === 'teacher') frame('mk', `<div class="login"><div><h1>교사<br>방 만들기</h1></div><form id="f"><label for="teams">조 수<select id="teams">${[2, 3, 4, 5, 6, 7, 8].map(n => `<option ${n === 7 ? 'selected' : ''} value="${n}">${n}조</option>`).join('')}</select></label><label for="speed">기다리는 조의 참여<select id="together"><option value="1">퀴즈와 주사위 예측 함께 하기</option><option value="0">차례인 조만 하기</option></select></label><p class="err" id="er"></p><button class="go">방 만들기</button></form></div>`);
+  else if (mode === 'teacher') frame('mk', `<div class="login"><div><h1>교사<br>방 만들기</h1></div><form id="f"><label for="teams">조 수<select id="teams">${[2, 3, 4, 5, 6, 7, 8].map(n => `<option ${n === 6 ? 'selected' : ''} value="${n}">${n}조</option>`).join('')}</select></label><label for="speed">기다리는 조의 퀴즈<select id="together"><option value="1">퀴즈 함께 풀기 (최대 +${R.guestBonus})</option><option value="0">차례인 조만 풀기</option></select></label><p class="err" id="er"></p><button class="go">방 만들기</button></form></div>`);
   else frame('tvin', `<div class="login"><div><h1>TV 화면</h1></div><form id="f"><label for="room">방 번호 (4자리)<input id="room" inputmode="numeric" maxlength="4" autocomplete="off" required></label><p class="err" id="er"></p><button class="go">화면 열기</button></form></div>`);
   put('#er', M);
 }

@@ -33,7 +33,7 @@ let shown = {};
 function paintBoard(v, us) {
   E.CELLS.forEach((c, i) => {
     const e = $('#c' + i), w = v.own[i]; if (!e) return;
-    const land = c.price; e.className = 'cell ' + (land ? c.k + (w === us ? ' mine' : '') : c.k === 'key' ? 'key' : 'corner'); e.style.setProperty('--o', w >= 0 ? COL[w][0] : ''); e.style.setProperty('--oi', w >= 0 ? COL[w][1] : '');
+    const land = c.price; e.className = 'cell ' + (land ? c.k + (w === us ? ' mine' : '') + (v.step === 'draft' && w < 0 && c.k === v.joined.to ? ' free' : '') : c.k === 'key' ? 'key' : 'corner'); e.style.setProperty('--o', w >= 0 ? COL[w][0] : ''); e.style.setProperty('--oi', w >= 0 ? COL[w][1] : '');
     put(e, land ? `<i>${v.bld[i] ? '<span class="house"></span>' : ''}</i><b>${c.short}</b><small>${c.price}</small>${w >= 0 ? `<span class="own">${w + 1}조</span>` : ''}` : ICON[c.k] + (c.k === 'key' ? '' : `<span>${c.name}</span>`));
   });
   const box = $('#toks'); if (!box) return;
@@ -89,7 +89,13 @@ function campBox(v, us) {
   const ts = v.teams.filter(t => t.members.length || t.camp), none = ts.filter(t => !t.camp), chip = t => `<li class="${t.id === us ? 'us' : ''}">${num(t.id)}<span>${t.id + 1}조</span></li>`;
   return `<div class="camps">${['cap', 'com'].map(k => { const a = ts.filter(t => t.camp === k); return `<section class="${k}"><h3>${CAMP[k]} <span>${a.length}/${v.campMax}</span></h3><ul>${a.map(chip).join('')}</ul></section>`; }).join('')}${none.length ? `<section class="none"><h3>진영 미정</h3><ul>${none.map(chip).join('')}</ul></section>` : ''}</div>`;
 }
-const joinCard = j => EVT({ name: '진영이 모두 정해졌습니다', text: `${CAMP[j.full]} 자리가 모두 찼습니다.`, fx: `${j.teams.map(i => i + 1 + '조').join(', ')}: ${CAMP[j.to]} 진영에 자동 가입` });
+const teamList = a => a.map(i => i + 1 + '조').join(', ');
+const joinCard = (j, step) => step === 'drafted'
+  ? EVT({ name: '진영이 모두 정해졌습니다', text: `${CAMP[j.to]} 진영에 들어간 조와 고른 땅입니다.`, fx: j.picks.map(p => `${p.team + 1}조 ${p.cell == null ? '땅 없이 가입' : E.CELLS[p.cell].name}`).join(', ') })
+  : EVT({ name: `${CAMP[j.full]} 자리가 모두 찼습니다`, text: `진영이 없는 조는 ${CAMP[j.to]} 진영이 됩니다.`, fx: `${teamList(j.teams)}: ${step === 'draft' ? '지금' : '이제'} ${CAMP[j.to]} 땅을 하나씩 고릅니다` });
+// 남은 라운드 예고
+const leftN = v => v.rounds - v.round + 1, leftText = v => !v.round || leftN(v) > 5 ? '' : leftN(v) === 1 ? '마지막 라운드' : `이번 포함 ${leftN(v)}라운드 남음`;
+const noticeCard = v => { const n = v.notice.n; return EVT({ name: n === 1 ? '마지막 라운드입니다' : `${n}라운드 남았습니다`, text: v.notice.cut ? `시간에 맞춰 ${v.rounds}라운드까지만 진행합니다.` : n === 1 ? '이번 라운드가 끝나면 우승 조가 정해집니다.' : `이번 라운드를 포함해 ${n}라운드가 남았고, ${v.rounds}라운드에서 끝납니다.`, fx: n === 1 ? '' : '마지막 자산에는 땅값의 80%만 들어갑니다' }); };
 const flip = c => `<div class="flip"><div class="turnr"><div class="back">${ICON.key}<b class="big">황금열쇠</b></div>${EVT(c)}</div></div>`;
 
 // ---------- 연결: 서버 방식과 체험판 방식 ----------
@@ -129,13 +135,14 @@ function local() { // 체험판: 이 화면 안에서 다른 조와 조원을 �
     if (r.phase !== 'play') return; const t = r.teams[r.cur], chance = p => sure || Math.random() < p;
     if (r.step === 'order') r.teams.forEach(x => x.members.forEach(m => { if (m.bot && chance(.2)) E.act(r, m.token, { t: 'roll' }, now); }));
     if ((r.step === 'roll' || r.step === 'pay') && t) t.members.forEach(m => { if (m.bot && chance(.45)) E.act(r, m.token, { t: 'roll' }, now); });
+    if (r.step === 'draft') r.teams.forEach(x => { if (x.task && x.task.kind === 'draft') x.members.forEach(m => { const k = x.task; if (k && m.bot && k.done == null && k.votes[m.nick] == null && chance(.25)) E.act(r, m.token, { t: 'vote', v: k.opts[Math.random() * k.opts.length | 0].v }, now); }); });
     if (r.step !== 'act' || !t) return; const k = t.task;
     if (k) t.members.forEach(m => { if (m.bot && k.votes[m.nick] == null && chance(.4)) E.act(r, m.token, { t: 'vote', v: k.opts[k.kind === 'extra' || Math.random() < .85 && k.opts.length < 3 ? 0 : Math.random() * k.opts.length | 0].v }, now); });
     if (r.quiz) r.teams.forEach(x => x.members.forEach(m => { if (m.bot && chance(.16)) E.act(r, m.token, { t: 'quiz', v: Math.random() < .65 ? E.QUIZ[r.quiz.s][r.quiz.i].a : Math.random() * 4 | 0 }, now); }));
   };
   setInterval(() => { const now = Date.now(); bots(now); E.tick(r, now); tell(); }, 400);
   const skip = () => { // 우리 조 차례가 올 때까지 빠르게 넘긴다
-    for (let i = 0; i < 400 && r.phase === 'play' && !(r.cur === 0 && r.step === 'roll'); i++) { bots(Date.now(), true); E.control(r, 'next', Date.now()); }
+    for (let i = 0; i < 400 && r.phase === 'play' && !(r.cur === 0 && r.step === 'roll') && !(r.step === 'draft' && r.teams[0].task && r.teams[0].task.done == null); i++) { bots(Date.now(), true); E.control(r, 'next', Date.now()); }
     r.teams.forEach(t => { t.moved = 0; });
   };
   poll = () => { seen = -1; tell(); };
@@ -144,7 +151,7 @@ function local() { // 체험판: 이 화면 안에서 다른 조와 조원을 �
 
 // ---------- 화면 ----------
 const EVT = (e) => `<div class="card"><b class="big">${e.name}</b>${e.year ? `${e.year}. ` : ''}${e.text}<em>${e.fx}</em></div>`;
-const STEP = { order: '시작 순서 정하기', lineup: '시작 순서 발표', event: '새 시기', roll: '주사위 굴리기', pay: '한 바퀴 수입', act: '결정과 퀴즈', result: '결과 확인' };
+const STEP = { order: '시작 순서 정하기', lineup: '시작 순서 발표', event: '새 시기', roll: '주사위 굴리기', pay: '한 바퀴 수입', act: '결정과 퀴즈', result: '결과 확인', draft: '진영 땅 고르기', drafted: '진영 결정' };
 const doc = { frame: '' };
 const frame = (k, html) => { if (doc.frame !== k) { doc.frame = k; app.innerHTML = html; app.classList.toggle('demo', !REMOTE); scrollTo(0, 0); } };
 
@@ -165,9 +172,9 @@ setInterval(clock, 200);
 const R = E.RULE, cellPic = (i, x) => { const c = E.CELLS[i]; return `<div class="gcell ${c.price ? c.k : c.k === 'key' ? 'key' : 'corner'}">${c.price ? `<i>${x === 'house' ? '<span class="house"></span>' : ''}</i><b>${c.name}</b><small>${c.price}</small>` : ICON[c.k] + (c.k === 'key' ? '' : `<b>${c.name}</b>`)}</div>`; };
 const gbar = (c, n, l) => `<li><span>${l}</span><span class="gb ${c}"><i style="width:${Math.abs(n) / 120 * 100}%"></i></span><b>${sg(n)}</b></li>`;
 const GUIDE = [
-  ['한 조가 말 하나를 함께 움직입니다', v => `<div class="gfirst"><div>${GLOBE}</div><div><div class="gtoks">${v.teams.map(t => num(t.id)).join('')}</div><ul class="gl"><li>세계는 자본주의 진영과 공산주의 진영으로 나뉘어 있습니다.</li><li>조별로 돌아가며 세계를 돌고, 나라 땅을 사서 자산을 늘립니다.</li><li>끝났을 때 <b>현금 + 땅값의 ${R.landValue * 100}% + 건물값</b>이 가장 큰 조가 이깁니다.</li></ul></div></div>`],
+  ['한 조가 말 하나를 함께 움직입니다', v => `<div class="gfirst"><div>${GLOBE}</div><div><div class="gtoks">${v.teams.map(t => num(t.id)).join('')}</div><ul class="gl"><li>세계는 자본주의 진영과 공산주의 진영으로 나뉘어 있습니다.</li><li>조별로 돌아가며 세계를 돌고, 나라 땅을 사서 자산을 늘립니다.</li><li><b>${v.rounds}라운드</b>까지 하고 끝납니다. 끝날 때가 가까워지면 미리 알려 줍니다.</li><li>끝났을 때 <b>현금 + 땅값의 ${R.landValue * 100}% + 건물값</b>이 가장 큰 조가 이깁니다.</li></ul></div></div>`],
   ['우리 조 차례에는 이렇게 합니다', () => `<ol class="gs"><li><span class="dice">${[2, 5].map(die).join('')}</span><b>굴리기</b><p>담당 조원 한 명이 주사위 ${R.dice}개를 굴립니다. 담당은 차례마다 바뀝니다.</p></li><li><span class="gv"><i>산다</i><i>산다</i><i class="n">안 산다</i></span><b>투표하기</b><p>땅을 살지, 건물을 지을지 다수결로 정합니다. 동점이면 주사위를 굴린 조원의 표를 따릅니다.</p></li><li><span class="big gn">+20</span><b>결과 보기</b><p>돈의 변화를 확인하면 다음 조로 넘어갑니다.</p></li></ol><p class="gnote">시작할 때 모든 조가 주사위 ${R.dice}개를 굴려, 큰 수가 나온 조부터 차례로 돕니다. 첫 조의 시작 자금은 ${R.startCash}만 원이고, 순서가 하나 늦을 때마다 ${R.lateCash}만 원을 더 받습니다.</p>`],
-  ['첫 땅이 우리 진영을 정합니다', v => `<div class="g3"><section class="cap">${tag('cap')}${cellPic(28)}<p>사면 자본주의 진영. 공산주의 땅은 살 수 없습니다.</p></section><section class="com">${tag('com')}${cellPic(30)}<p>사면 공산주의 진영. 자본주의 땅은 살 수 없습니다.</p></section><section class="non">${tag('non')}${cellPic(29)}<p>어느 진영이든 살 수 있습니다. 한 바퀴마다 ${R.neutralPay}만 원을 줍니다.</p></section></div><p class="gnote">한 진영에는 최대 ${v.campMax}개 조까지 들어갈 수 있습니다. 한쪽이 모두 차면 남은 조는 다른 진영에 자동으로 가입합니다.</p>`],
+  ['첫 땅이 우리 진영을 정합니다', v => `<div class="g3"><section class="cap">${tag('cap')}${cellPic(28)}<p>사면 자본주의 진영. 공산주의 땅은 살 수 없습니다.</p></section><section class="com">${tag('com')}${cellPic(30)}<p>사면 공산주의 진영. 자본주의 땅은 살 수 없습니다.</p></section><section class="non">${tag('non')}${cellPic(29)}<p>어느 진영이든 살 수 있습니다. 한 바퀴마다 ${R.neutralPay}만 원을 줍니다.</p></section></div><p class="gnote">한 진영에는 최대 ${v.campMax}개 조까지 들어갈 수 있습니다. 한쪽이 모두 차면, 진영이 없는 조는 그 자리에서 바로 다른 진영의 땅을 하나 골라 삽니다.</p>`],
   ['한 바퀴 돌 때마다 수입이 다릅니다', () => `<div class="g2"><section><h3>${tag('cap')} 땅의 수 × 주사위 운</h3><ul class="gbars">${[1, 2, 3, 4, 5, 6].map(d => gbar('cap', R.capitalPay[d] * 3, '주사위 ' + d)).join('')}</ul><p>출발 칸을 지날 때 직접 주사위를 굴립니다. 많이 벌 수도, 잃을 수도 있습니다.</p></section><section><h3>${tag('com')} 언제나 정해진 금액</h3><ul class="gbars">${gbar('com', R.comBase + R.comPer * 3, '항상')}</ul><p>안정적이지만 크게 벌지는 못합니다.</p><p>기본 ${R.comBase}에 땅 하나마다 ${R.comPer}만 원을 더합니다.</p></section></div><p class="gnote">땅 3개를 가졌을 때의 예입니다 (단위: 만 원). 건물은 땅 1개로 칩니다.</p>`],
   ['도착한 칸에 따라 일이 생깁니다', () => `<ul class="gc"><li>${cellPic(28)}<p><b>다른 조의 땅</b>땅값의 절반을 통행료로 냅니다. 같은 진영이면 다시 절반입니다.</p></li><li>${cellPic(21, 'house')}<p><b>우리 땅</b>${R.buildCost}만 원에 건물을 짓습니다. 정할 일이 없는 차례에도 지을 수 있습니다.</p></li><li>${cellPic(3)}<p><b>황금열쇠</b>냉전 사건 카드를 뽑고 퀴즈를 풉니다.</p></li><li>${cellPic(8)}<p><b>베를린 장벽</b>다음 차례를 쉽니다.</p></li><li>${cellPic(24)}<p><b>핵 위기</b>군비로 ${R.nuke}만 원을 냅니다.</p></li><li>${cellPic(16)}<p><b>비동맹 회의</b>원하는 비동맹국으로 이동합니다.</p></li></ul>`],
   ['퀴즈는 조원이 각자 풉니다', v => `<div class="gq"><div class="gans"><i>정답</i><i>정답</i><i>정답</i><i class="n">오답</i></div><p class="big">4명 중 3명 정답이면 +${R.quizBonus * 3 / 4}</p></div><ul class="gl"><li>차례인 조는 맞힌 비율만큼 최대 ${R.quizBonus}만 원을 받습니다.</li>${v.together ? `<li><b>기다리는 조도 함께 풉니다.</b> 최대 ${R.guestBonus}만 원을 받습니다.</li>` : ''}<li>돈이 떨어지면 구제금을 한 번 받아 ${R.rescue}만 원으로 다시 시작합니다.</li><li>연결이 끊기면 같은 코드와 닉네임으로 다시 들어오면 됩니다.</li></ul>`]
@@ -200,24 +207,29 @@ function wait(v, id) {
 }
 const waitText = (v, id) => v.step === 'event' ? '곧 라운드가 시작됩니다.' : v.round >= v.rounds && v.order.indexOf(id) <= v.order.indexOf(v.cur) ? '우리 조 차례는 모두 끝났습니다.' : wait(v, id) === 1 ? '다음이 우리 조 차례입니다. 준비하세요.' : `우리 조 차례까지 ${wait(v, id)}번 남았습니다.`;
 function student(v) {
-  const me = v.me; if (!me) return; if (v.cur === me.team && wasCur !== v.cur) help = -1; wasCur = v.cur; // 우리 차례가 되면 규칙 창을 닫는다
-  const t = v.teams[me.team], k = t.task, a = v.teams[v.cur], mine = v.cur === t.id;
+  const me = v.me; if (!me) return; const pick = v.step === 'draft' && v.joined.teams.includes(me.team); if (v.cur === me.team && wasCur !== v.cur || pick) help = -1; wasCur = v.cur; // 우리 차례가 되면 규칙 창을 닫는다
+  const t = v.teams[me.team], k = t.task, a = v.teams[v.cur], camping = v.step === 'draft' || v.step === 'drafted', mine = v.cur === t.id && !camping;
   if (v.phase === 'lobby') {
     frame('slob', `<div class="login"><div><h1>${t.id + 1}조<br>입장 완료</h1></div><div class="box"><p id="net" class="err"></p><h2>조원이 모두 모이면 규칙을 함께 봅니다</h2><ul id="mt" class="mates"></ul></div></div>`);
     put('#mt', mates(t)); return;
   }
   if (v.phase === 'guide') return guide(v);
   if (v.phase === 'over') { frame('send', endHTML()); endPaint(v, t); return; }
-  frame('stu', `<div class="stu"><header class="top" id="tp"></header><div id="od"></div><div class="brd">${boardHTML()}</div><div style="display:grid;gap:12px"><section class="panel" id="pn"><p id="net" class="err"></p><div id="who"></div><div class="clock"><span id="sp"></span><span class="bar"><span></span></span><span class="sec"></span></div><div id="kc"></div><div id="ac" style="display:grid;gap:12px"></div><p id="vt" class="note"></p><ul id="mt" class="mates"></ul></section><div id="cp"></div><section class="panel" id="in"></section></div><div id="pz"></div></div>`);
-  $('#pn').className = 'panel' + (mine ? ' turn' : '');
+  frame('stu', `<div class="stu"><header class="top" id="tp"></header><div id="od"></div><div class="brd">${boardHTML()}</div><div style="display:grid;gap:12px"><section class="panel" id="pn"><p id="net" class="err"></p><div id="who"></div><div class="clock"><span id="sp"></span><span class="bar"><span></span></span><span class="sec"></span></div><p id="rl"></p><div id="kc"></div><div id="ac" style="display:grid;gap:12px"></div><p id="vt" class="note"></p><ul id="mt" class="mates"></ul></section><div id="cp"></div><section class="panel" id="in"></section></div><div id="pz"></div></div>`);
+  $('#pn').className = 'panel' + (mine || pick ? ' turn' : '');
   put('#tp', `${num(t.id)}<span class="big">${t.id + 1}조</span>${tag(t.camp)}${t.free ? `<span class="tag" style="--c:#17181c">통행료 면제 ${t.free}회</span>` : ''}<span class="big cash" id="ca"></span><button data-help="0">규칙</button>`);
   showCash();
-  put('#who', v.cur < 0 ? '' : mine ? '<p class="big whose">우리 조 차례</p>' : `<p class="big whose">${num(a.id)} ${a.id + 1}조 차례</p><p>${waitText(v, t.id)}</p>${REMOTE ? '' : '<button data-ctl="skip">우리 조 차례로 건너뛰기</button>'}`);
-  put('#sp', now(v)); put('#mt', mates(t, mine && (v.step === 'roll' || v.step === 'pay' && v.lap.camp === 'cap' && v.lap.n) || v.step === 'order' && !t.first ? t.roller : ''));
+  put('#who', v.cur < 0 ? '' : camping ? `<p class="big whose">${pick ? '우리 조가 고를 차례' : '진영 결정'}</p>` : mine ? '<p class="big whose">우리 조 차례</p>' : `<p class="big whose">${num(a.id)} ${a.id + 1}조 차례</p><p>${waitText(v, t.id)}</p>${REMOTE ? '' : '<button data-ctl="skip">우리 조 차례로 건너뛰기</button>'}`);
+  put('#sp', now(v)); put('#rl', leftText(v) ? `<span class="tag" style="--c:#17181c">${leftText(v)}</span>` : ''); put('#mt', mates(t, mine && (v.step === 'roll' || v.step === 'pay' && v.lap.camp === 'cap' && v.lap.n) || v.step === 'order' && !t.first ? t.roller : ''));
   let h = '', vt = '';
   if (v.step === 'order') h = t.first ? `${rolling(t.first)}<h2 class="after">합 ${total(t.first)}</h2><p>다른 조가 굴리기를 기다립니다. 합이 큰 조부터 시작합니다.</p>` : t.roller === me.nick ? '<h2>우리 조의 시작 순서를 정합니다</h2><button class="roll go" data-act="roll">주사위 굴리기</button><p>합이 큰 조부터 시작합니다.</p>' : `<h2>${esc(t.roller || '조원')}의 차례입니다</h2><p>주사위를 굴려 시작 순서를 정합니다. 합이 큰 조부터 시작합니다.</p>`;
   else if (v.step === 'lineup') h = `<h2>우리 조는 ${v.order.indexOf(t.id) + 1}번째로 시작합니다</h2><p>시작 자금은 <b>${t.cash}만 원</b>입니다.</p>${lineupHTML(v)}`;
-  else if (v.step === 'event') h = EVT(v.event) + `<p>${v.order[0] === t.id ? '우리 조부터 시작합니다.' : `${v.order[0] + 1}조부터 시작합니다.`}</p>` + changes(t);
+  else if (camping) {
+    if (pick && k && k.done == null) { h = `<h2>${k.title}</h2><p>땅값을 내고 바로 삽니다. 먼저 정한 조가 가져갑니다.</p>${voteBtns(k, me)}`; vt = tally(k); }
+    else if (v.step === 'draft') h = draftList(v);
+    h += changes(t);
+  }
+  else if (v.step === 'event') h = (v.notice ? noticeCard(v) : '') + (v.event ? EVT(v.event) : '') + `<p>${v.order[0] === t.id ? '우리 조부터 시작합니다.' : `${v.order[0] + 1}조부터 시작합니다.`}</p>` + changes(t);
   else {
     const place = E.CELLS[a.pos];
     if (v.step === 'roll') h = a.roll ? `${rolling(a.roll)}<h2 class="after">${moveText(v, a)}</h2>` : mine ? (t.roller === me.nick ? '<h2>내가 굴릴 차례입니다</h2><button class="roll go" data-act="roll">주사위 굴리기</button>' : `<h2>${esc(t.roller || '조원')}의 차례입니다</h2><p>주사위를 굴리면 말이 움직입니다.</p>`) : '<p>주사위를 굴리는 중입니다.</p>';
@@ -225,20 +237,22 @@ function student(v) {
     else {
       if (v.quiz && (mine || v.together)) { h += (mine || v.step !== 'act' ? '' : `<p><b>함께 풀기:</b> 맞힌 비율만큼 최대 +${R.guestBonus}</p>`) + quizHTML(v.quiz, me.ans, v.step === 'result'); if (v.step === 'act') vt = `반 전체 ${v.quiz.of}명 중 ${v.quiz.got}명이 답했습니다.`; }
       if (mine && k && v.step === 'act') {
-        h += `<h2>${k.title}</h2>${k.kind === 'buy' && !t.camp && place.k !== 'non' ? `<p>이 땅을 사면 <b>${CAMP[place.k]} 진영</b>이 되고, 상대 진영 땅은 살 수 없습니다.</p>` : ''}<div class="opts ${k.opts.length < 3 ? 'two' : ''}">${k.opts.map(x => `<button data-act="vote" data-v="${x.v}" class="${me.vote === x.v ? 'on' : ''}">${x.k ? `<span>${x.label}</span>${tag(x.k)}` : x.label}</button>`).join('')}</div>`;
-        const b = Object.entries(k.votes); vt = b.length ? '투표: ' + b.map(([n, x]) => `${esc(n)} ${k.opts.find(y => y.v === x).label.replace(/ \(.*/, '')}`).join(', ') : '아직 투표한 사람이 없습니다.';
+        h += `<h2>${k.title}</h2>${k.kind === 'buy' && !t.camp && place.k !== 'non' ? `<p>이 땅을 사면 <b>${CAMP[place.k]} 진영</b>이 되고, 상대 진영 땅은 살 수 없습니다.</p>` : ''}${voteBtns(k, me)}`; vt = tally(k);
       }
       if (!mine && v.step === 'act' && a.task) h += `<p>${place.name}에 도착해 투표하고 있습니다.</p>`;
       if (v.step === 'result') h = (mine ? `<h2>${a.resting ? '이번 차례는 쉽니다' : place.name}</h2>${logs(a)}` : `<h2>${a.id + 1}조, ${place.name}</h2>${logs(a)}${changes(t)}`) + (v.quiz ? h : '');
     }
   }
-  put('#kc', v.card ? flip({ ...v.card, fx: mine ? v.card.fx : other(v.card.fx, a) }) : v.joined ? joinCard(v.joined) : '');
+  put('#kc', v.card ? flip({ ...v.card, fx: mine ? v.card.fx : other(v.card.fx, a) }) : v.joined && !(pick && k && k.done == null) ? joinCard(v.joined, v.step) : '');
   put('#ac', h); put('#vt', vt);
   const own = v.own.map((w, i) => w === t.id ? `<span class="tag ${E.CELLS[i].k}">${E.CELLS[i].name}${v.bld[i] ? ' + 건물' : ''}</span>` : '').join('');
   put('#od', v.step === 'order' ? '' : orderBar(v, t.id)); put('#cp', campBox(v, t.id));
   put('#in', `<h2>한 바퀴 수입</h2>${income(v, t)}<h2>우리 땅</h2><div class="lands">${own || '<span class="note">아직 없습니다.</span>'}</div>`);
   paintBoard(v, t.id);
 }
+const voteBtns = (k, me) => `<div class="opts ${k.opts.length < 3 || k.kind === 'draft' ? 'two' : ''}">${k.opts.map(x => `<button data-act="vote" data-v="${x.v}" class="${me.vote === x.v ? 'on' : ''}">${x.k ? `<span>${x.label}</span>${tag(x.k)}` : x.label}</button>`).join('')}</div>`;
+const tally = k => { const b = Object.entries(k.votes); return b.length ? '투표: ' + b.map(([n, x]) => `${esc(n)} ${k.opts.find(y => y.v === x).label.replace(/ \(.*/, '')}`).join(', ') : '아직 투표한 사람이 없습니다.'; };
+const draftList = v => `<ul class="log">${v.joined.teams.map(i => { const p = v.joined.picks.find(x => x.team === i); return `<li><span>${num(i)} ${i + 1}조</span><b>${p ? p.cell == null ? '가입 완료' : E.CELLS[p.cell].name : '고르는 중'}</b></li>`; }).join('')}</ul>`;
 const total = a => a.reduce((x, y) => x + y, 0), now = v => (v.round ? `${v.round}/${v.rounds} ` : '') + STEP[v.step];
 const lineupHTML = v => `<ol class="line">${v.order.map((i, k) => { const t = v.teams[i]; return `<li><b>${k + 1}</b>${num(i)}<span>${t.first ? `합 ${total(t.first)}${t.tie.length ? `, 동점 추가 ${t.tie.join(', ')}` : ''}` : ''}</span><b>${t.cash}만 원</b></li>`; }).join('')}</ol>`;
 const other = (fx, a) => fx.replace('우리 조', (a.id + 1) + '조');
@@ -277,11 +291,12 @@ function tv(v) {
   if (v.phase === 'guide') return guide(v);
   if (v.phase === 'over') { frame('tend', endHTML()); endPaint(v); return; }
   frame('tv', `<div class="tv"><div class="bwrap">${boardHTML(true)}</div><div class="side"><p id="net" class="err"></p><section class="rank"><h3>조별 자산 (현금 + 땅값 ${R.landValue * 100}% + 건물)</h3><div id="rk"></div></section><div id="cp"></div>${chartBox}<div id="cs"></div></div><div id="pz"></div></div>`);
-  put('#mh', `<div class="plate"><span class="big">${v.round ? v.stage : '시작 순서'}</span><p>${v.round ? `${v.round}/${v.rounds}라운드 · ${STEP[v.step]}` : '합이 큰 조부터 시작합니다'}</p></div><span class="big sec"></span>`);
+  put('#mh', `<div class="plate"><span class="big">${v.round ? v.stage : '시작 순서'}</span><p>${v.round ? `${v.round}/${v.rounds}라운드 · ${leftText(v) || STEP[v.step]}` : '합이 큰 조부터 시작합니다'}</p></div><span class="big sec"></span>`);
   const t = v.teams[v.cur]; let h = '', kc = '', mq = '';
   if (v.step === 'order') h = `<ul class="first">${v.order.map(i => `<li id="fo${i}"></li>`).join('')}</ul>`;
   else if (v.step === 'lineup') h = `<div class="now">${lineupHTML(v)}</div>`;
-  else if (v.step === 'event') h = EVT(v.event);
+  else if (v.step === 'event') h = (v.notice ? noticeCard(v) : '') + (v.event ? EVT(v.event) : '');
+  else if (v.step === 'draft' || v.step === 'drafted') { kc = joinCard(v.joined, v.step); if (v.step === 'draft') mq = `<div class="now">${draftList(v)}</div>`; }
   else if (t) {
     const c = E.CELLS[t.pos], k = t.task;
     h = `<div class="now"><p class="big">${num(t.id)} ${t.id + 1}조 차례</p>`;
@@ -291,7 +306,7 @@ function tv(v) {
     else if (v.step === 'result') h += logs(t);
     h += '</div>';
     if (v.card && !(v.quiz && v.step === 'result')) kc = flip({ ...v.card, fx: other(v.card.fx, t) });
-    if (v.joined) kc = joinCard(v.joined);
+    if (v.joined) kc = joinCard(v.joined, v.step);
     if (v.quiz) mq = `<div class="now"><p><b>${v.quiz.q}</b></p><div class="tq">${v.quiz.o.map((x, i) => `<span class="${i === v.quiz.a ? 'good' : ''}">${x}</span>`).join('')}</div><p>${v.step === 'act' ? `${v.quiz.of}명 중 ${v.quiz.got}명 답함` : v.quiz.why}</p></div>`;
   }
   put('#mc', h); put('#kc', kc); put('#mq', mq);
@@ -319,7 +334,7 @@ function teacher(v) {
   const b = (c, l, k) => `<button data-ctl="${c}" class="${k || ''}">${l}</button>`;
   put('#ct', v.phase === 'lobby' ? `<button class="go" data-ctl="guide" data-page="0">규칙 설명 시작</button>` + b('start', '설명 없이 바로 시작') + b('leave', '방 닫기') : v.phase === 'guide' ? guideCtl(v) : v.phase === 'over' ? (REMOTE ? b('leave', '새 방 만들기', 'go') : b('reset', '처음부터 다시', 'go')) : (v.phase === 'paused' ? b('resume', '계속하기', 'go') : b('pause', '일시정지', 'go') + b('next', '다음 단계로')) + b('end', sure ? '한 번 더 누르면 종료' : '게임 종료', 'danger'));
   $('#ct').className = v.phase === 'guide' ? 'gf' : 'ctl';
-  put('#gt', v.phase === 'guide' ? `<b>${GUIDE[v.page][0]}</b><br>${TALK[v.page]}` : v.round && v.phase !== 'over' ? `남은 게임 시간 약 <b>${Math.max(0, Math.ceil(v.game / 60000))}분</b>, 지금 <b>${v.cur < 0 ? '시기 소개' : v.cur + 1 + '조 차례'}</b>` : '');
+  put('#gt', v.phase === 'guide' ? `<b>${GUIDE[v.page][0]}</b><br>${TALK[v.page]}` : v.round && v.phase !== 'over' ? `남은 게임 시간 약 <b>${Math.max(0, Math.ceil(v.game / 60000))}분</b>, 지금 <b>${v.step === 'draft' || v.step === 'drafted' ? '진영 땅 고르기' : v.cur < 0 ? '라운드 안내' : v.cur + 1 + '조 차례'}</b>${leftText(v) ? `, <b>${leftText(v)}</b>` : ''}` : '');
   put('#cp', v.round || v.phase === 'over' ? campBox(v) : '');
   put('#tm', v.teams.map(t => `<li class="t"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">${num(t.id)}<b>${t.code}</b>${v.round ? `${tag(t.camp)}<b style="margin-left:auto">${t.asset}</b>` : ''}</div><ul class="mates">${t.members.map(m => `<li class="${m.on ? '' : 'off'}">${esc(m.nick)}${REMOTE ? `<button data-ctl="kick" data-team="${t.id}" data-nick="${esc(m.nick)}">내보내기</button>` : ''}</li>`).join('') || '<span class="note">아직 없음</span>'}</ul></li>`).join(''));
 }

@@ -131,6 +131,10 @@ input,select{height:54px;border:2px solid var(--ink);border-radius:10px;padding:
 .turns .num{grid-row:1/3;border-color:#fff}.turns b{align-self:end;white-space:nowrap}.turns small{font-size:13px;min-height:1.2em;align-self:start;white-space:nowrap}
 .turns li:not(.cur):not(.us):not(.past) b{grid-row:1/3;align-self:center}.turns li:not(.cur):not(.us):not(.past) small{display:none}
 .turns .past{opacity:.45}.turns .us{border-color:#fff;border-style:dashed}.turns .cur{background:var(--y);color:var(--ink);border:2px solid #fff;opacity:1}.turns .cur .num{border-color:var(--ink)}
+/* 진영 땅 고르기 */
+.cell.free{box-shadow:inset 0 0 0 .6cqw var(--c);animation:free 1s infinite alternate}@keyframes free{to{background:var(--y)}}
+#rl:empty{display:none}.tvmid .now .num{font-size:2.4cqw}.log .num{font-size:.8em;vertical-align:middle}
+.card em:empty{display:none}
 /* 진영 현황 */
 .camps{display:grid;grid-template-columns:1fr 1fr;gap:8px}.camps section{border:2px solid var(--ink);border-radius:12px;background:var(--c,#6a6b73);color:#fff;padding:.45em .7em}.camps .none{grid-column:1/-1;display:flex;gap:.8em;align-items:center}
 .camps h3{font-size:1em;line-height:1.4;display:flex;justify-content:space-between;white-space:nowrap}.camps ul{display:flex;flex-wrap:wrap;gap:.3em .7em;min-height:1.7em;align-items:center}.camps li{display:flex;gap:.3em;align-items:center;font-weight:700;white-space:nowrap}.camps .num{font-size:.78em;border-color:#fff}.camps .us{background:#fff;color:var(--ink);border-radius:20px;padding:1px .6em 1px 2px}

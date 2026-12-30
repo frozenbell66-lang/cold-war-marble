@@ -5,15 +5,15 @@
 })(this, function () {
   // ---------- 규칙 값: 여기 숫자를 바꾸면 게임에 바로 반영됩니다 ----------
   const RULE = {
-    playSec: 1620, turnSec: 20, lateCash: 12, // 게임 시간 27분, 한 차례 평균 20초로 라운드 수를 정함 (8조 10라운드, 7조 11라운드). lateCash: 첫 순서보다 늦을 때마다 더 받는 시작 자금
+    maxRounds: 15, playSec: 1800, turnSec: 17, lateCash: 12, // 최대 15라운드, 게임 시간 30분. 시간이 모자라면 3라운드 전에 예고하고 줄임. lateCash: 첫 순서보다 늦을 때마다 더 받는 시작 자금
     dice: 2, startCash: 150, buildCost: 20,
     capitalPay: [0, -10, 0, 10, 10, 20, 40], // 주사위 1~6, 땅·건물 1개당
     comBase: 20, comBaseLate: 15, comPer: 5, neutralPay: 8,
-    quizBonus: 20, guestBonus: 5, nuke: 10, crisis: 10, rescue: 30, maxMembers: 4,
+    quizBonus: 20, guestBonus: 5, nuke: 10, crisis: 10, rescue: 30, maxMembers: 5,
     landValue: .8, // 자산을 셀 때 땅값을 쳐 주는 비율
-    guessBonus: 1, // 기다리는 조의 예측: 주사위 합이 짝수인지 홀수인지
-    showRoll: 3, // 주사위가 구르고 말이 움직이는 것을 보여 주는 시간(초)
-    speeds: { standard: { pay: 8, fixed: 4, order: 15, lineup: 9, event: 10, roll: 8, act: 20, vote: 14, result: 4, quizResult: 7 }, quick: { pay: 8, fixed: 3.5, order: 12, lineup: 7, event: 6, roll: 8, act: 20, vote: 14, result: 3, quizResult: 7 } }
+    showRoll: 2.5, // 주사위가 구르고 말이 움직이는 것을 보여 주는 시간(초)
+    notices: [5, 3, 1], // 몇 라운드 남았을 때 예고할지 (이번 라운드 포함)
+    speeds: { standard: { notice: 5, draft: 20, drafted: 6, pay: 8, fixed: 3, order: 15, lineup: 9, event: 10, roll: 8, act: 20, vote: 20, result: 5, quizResult: 6 }, quick: { notice: 4, draft: 20, drafted: 5, pay: 8, fixed: 3, order: 12, lineup: 7, event: 6, roll: 8, act: 20, vote: 20, result: 5, quizResult: 7 } }
   };
   const GUIDE = 6; // 규칙 설명 화면 수
   const L = (k, name, price, short) => ({ k, name, price, short: short || name });
@@ -21,9 +21,9 @@
   const K = () => C('key', '황금열쇠');
   const CELLS = [
     C('start', '출발'), L('cap', '튀르키예', 20), L('com', '쿠바', 20), K(), L('cap', '이탈리아', 20), L('com', '북베트남', 20), L('non', '이집트', 20), L('cap', '영국', 30),
-    C('wall', '베를린 장벽'), L('com', '북한', 20), L('cap', '대한민국', 20), K(), L('com', '헝가리', 30), K(), L('cap', '일본', 30), L('com', '폴란드', 30),
+    C('wall', '베를린 장벽'), L('com', '북한', 20), L('cap', '대한민국', 20), K(), L('com', '헝가리', 30), L('com', '루마니아', 20), L('cap', '일본', 30), L('com', '폴란드', 30),
     C('conf', '비동맹 회의'), L('non', '인도네시아', 20, '인도네시아'), L('cap', '프랑스', 30), L('com', '체코슬로바키아', 30, '체코'), K(), L('cap', '캐나다', 30), L('com', '동독', 30), L('non', '유고슬라비아', 30, '유고'),
-    C('nuke', '핵 위기'), L('cap', '서독', 40), L('com', '중국', 40), K(), L('cap', '미국', 40), L('non', '인도', 30), L('com', '소련', 40), K()
+    C('nuke', '핵 위기'), L('cap', '서독', 40), L('com', '중국', 40), K(), L('cap', '미국', 40), L('non', '인도', 30), L('com', '소련', 40), L('cap', '그리스', 20)
   ];
   const WALL = 8, STAGE = ['형성', '격화', '완화·해체'];
   const EVENTS = [
@@ -82,6 +82,7 @@
   // 받침에 맞는 조사
   const fin = w => (w.charCodeAt(w.length - 1) - 0xAC00) % 28, eul = w => w + (fin(w) ? '을' : '를'), ro = w => w + (fin(w) && fin(w) !== 8 ? '으로' : '로');
   const rnd = n => Math.floor(Math.random() * n), die = () => rnd(6) + 1;
+  const CAMP = { cap: '자본주의', com: '공산주의' };
   const isLand = c => c.k === 'cap' || c.k === 'com' || c.k === 'non';
   const online = t => t.members.filter(m => m.on);
   const signed = n => (n > 0 ? '+' : '') + n;
@@ -89,14 +90,15 @@
   function createRoom(code, n, speed, now, together) {
     n = Math.max(2, Math.min(8, n | 0));
     return {
-      code, speed: RULE.speeds[speed] ? speed : 'standard', together: together !== false, phase: 'lobby', page: 0, round: 0, rounds: 0, cur: -1, step: 'lobby', v: 1, made: now, deadline: 0, left: 0, endAt: 0, endLeft: 0,
-      own: CELLS.map(() => -1), bld: CELLS.map(() => 0), used: [[], [], []], deck: [[], [], []], event: null, card: null, quiz: null, lap: null, bets: {}, nextBets: {}, hist: [],
-      teams: Array.from({ length: n }, (_, i) => ({ id: i, code: code + (i + 1), members: [], pos: 0, cash: RULE.startCash, camp: null, skip: false, free: 0, rescued: false, picked: false, roll: null, first: null, tie: [], moved: 0, turn: -1, roller: null, resting: false, pay: null, task: null, log: [], quizLog: [0, 0], hits: [0, 0], guess: null }))
+      code, speed: RULE.speeds[speed] ? speed : 'standard', together: together !== false, phase: 'lobby', page: 0, round: 0, rounds: 0, plan: 0, stage: 0, fixed: false, notice: null, cur: -1, step: 'lobby', v: 1, made: now, deadline: 0, left: 0, endAt: 0, endLeft: 0,
+      own: CELLS.map(() => -1), bld: CELLS.map(() => 0), used: [[], [], []], deck: [[], [], []], event: null, card: null, quiz: null, lap: null, joined: null, hist: [],
+      teams: Array.from({ length: n }, (_, i) => ({ id: i, code: code + (i + 1), members: [], pos: 0, cash: RULE.startCash, camp: null, skip: false, free: 0, rescued: false, picked: false, roll: null, first: null, tie: [], moved: 0, turn: -1, roller: null, resting: false, pay: null, task: null, log: [], quizLog: [0, 0] }))
     };
   }
   const bump = r => { r.v++; };
-  const cap = r => Math.ceil(r.teams.length / 2);
-  const stageOf = r => r.rounds ? Math.min(2, Math.floor((Math.max(1, r.round) - 1) / Math.max(r.round, r.rounds) * 3)) : 0;
+  const cap = r => Math.ceil((r.phase === 'play' || r.phase === 'paused' || r.phase === 'over' ? Math.max(2, r.teams.filter(t => t.members.length || t.camp).length) : r.teams.length) / 2); // 참여한 조의 절반(올림)
+  const stageOf = r => r.stage || 0;
+  const target = r => Math.max(6, Math.min(RULE.maxRounds, Math.floor(RULE.playSec / (Math.max(1, r.teams.filter(t => t.members.length || r.phase === 'lobby' || r.phase === 'guide').length) * RULE.turnSec))));
   const active = r => r.teams[r.cur];
   const campCount = (r, c) => r.teams.filter(t => t.camp === c).length;
   const units = (r, t) => { let n = 0, m = 0; r.own.forEach((o, i) => { if (o === t.id) CELLS[i].k === 'non' ? m++ : n += 1 + r.bld[i]; }); return { n, m }; };
@@ -146,11 +148,9 @@
   const find = (r, token) => { for (const t of r.teams) for (const m of t.members) if (m.token === token) return { t, m }; return null; };
 
   const go = (r, step, now, sec) => { r.step = step; r.total = (sec || RULE.speeds[r.speed][step]) * 1000; r.deadline = now + r.total; bump(r); };
-  const clear = r => { r.lap = null; r.card = null; r.quiz = null; r.teams.forEach(t => { t.roll = null; t.moved = 0; t.pay = null; t.task = null; t.log = []; t.resting = false; t.roller = null; t.guess = null; }); };
+  const clear = r => { r.lap = null; r.joined = null; r.card = null; r.quiz = null; r.teams.forEach(t => { t.roll = null; t.moved = 0; t.pay = null; t.task = null; t.log = []; t.resting = false; t.roller = null; }); };
   function begin(r, now) {
-    const T = Math.max(1, r.teams.filter(t => t.members.length).length);
-    r.rounds = Math.max(6, Math.min(18, Math.floor(RULE.playSec / (T * RULE.turnSec))));
-    r.phase = 'play'; r.endAt = now + RULE.playSec * 1000;
+    r.phase = 'play'; r.rounds = r.plan = target(r); r.endAt = now + RULE.playSec * 1000;
     r.teams.forEach(t => { if (t.members.length) t.turn = 0; }); go(r, 'order', now); fixRoller(r);
     if (!r.teams.some(t => online(t).length)) r.deadline = now + 2000;
   }
@@ -170,62 +170,53 @@
     go(r, 'lineup', now);
   }
   function startRound(r, now) {
-    // 실제 진행 속도에 맞춰 남은 라운드 수를 줄인다. 모든 조의 차례 수는 항상 같다.
-    const T = r.teams.filter(t => t.members.length).length, left = r.endAt - now;
-    if (r.round > 2) { const pace = Math.max(5000, (RULE.playSec * 1000 - left) / r.round); r.rounds = Math.min(r.rounds, r.round + Math.max(0, Math.floor(left / pace + .25))); }
-    if (r.round >= r.rounds) return finish(r);
-    const before = r.round ? stageOf(r) : -1; r.round++; r.cur = -1; r.went = []; clear(r);
-    const s = stageOf(r); r.event = null;
-    if (s !== before) {
-      r.event = EVENTS[s];
-      if (s === 1) r.teams.forEach(t => { if (t.members.length) money(t, -RULE.crisis, '쿠바 미사일 위기'); });
-      return go(r, 'event', now);
+    // plan: 실제 속도로 가능한 라운드 수. 시기는 plan에 맞춰 넘기고, 시간이 모자라면 3라운드 남았을 때 예고하고 끝을 정한다.
+    const left = r.endAt - now; let cut = false;
+    if (r.round > 2 && !r.fixed) {
+      const pace = Math.max(5000, (RULE.playSec * 1000 - left) / r.round), can = Math.max(1, Math.floor(left / pace + .5));
+      r.plan = Math.min(r.rounds, r.round + can);
+      if (can <= 3 && r.plan < r.rounds) { r.rounds = r.plan; r.fixed = cut = true; }
     }
+    if (r.round >= r.rounds) return finish(r);
+    const first = !r.round; r.round++; r.cur = -1; r.went = []; clear(r);
+    const s = Math.min(first ? 0 : r.stage + 1, Math.max(r.stage, Math.min(2, Math.floor((r.round - 1) / Math.max(r.round, r.plan) * 3)))), n = r.rounds - r.round + 1;
+    r.event = null; r.notice = cut || RULE.notices.includes(n) ? { n, cut } : null;
+    if (first || s !== r.stage) {
+      r.stage = s; r.event = EVENTS[s];
+      if (s === 1) r.teams.forEach(t => { if (t.members.length) money(t, -RULE.crisis, '쿠바 미사일 위기'); });
+    }
+    const sp = RULE.speeds[r.speed];
+    if (r.event || r.notice) return go(r, 'event', now, (r.event ? sp.event : 0) + (r.notice ? sp.notice : 0));
     nextTurn(r, now);
   }
   const order = r => { const ids = r.teams.filter(t => t.members.length).map(t => t.id), l = r.line || []; return l.filter(i => ids.includes(i)).concat(ids.filter(i => !l.includes(i))); }; // 늦게 들어온 조는 맨 뒤
   function nextTurn(r, now) {
     const i = order(r).find(x => !r.went.includes(x)); if (i == null) return startRound(r, now);
-    r.went.push(i); r.bets = r.nextBets; r.nextBets = {};
+    r.went.push(i);
     clear(r); r.cur = i; const t = r.teams[i];
     if (t.skip) { t.skip = false; t.resting = true; t.log.push({ text: '베를린 장벽에 막혀 이번 차례를 쉼', amt: null }); return go(r, 'result', now, 3); }
     t.turn = (t.turn + 1) % t.members.length; go(r, 'roll', now); fixRoller(r);
     if (!online(t).length) r.deadline = now + 2000;
   }
-  // 예측할 조: 굴리기 전이면 지금 차례인 조, 그 뒤에는 다음 차례인 조
-  function guessFor(r) {
-    if (!r.together || !r.round || r.phase === 'over' || r.quiz && r.step === 'act') return null;
-    const t = active(r); if (t && r.step === 'roll') return t.roll ? null : t.id;
-    const l = order(r); let i = l.find(x => !r.went.includes(x)); if (i == null && r.round < r.rounds) i = l[0];
-    return i == null || r.teams[i].skip ? null : i;
-  }
-  const betBox = r => r.step === 'roll' ? r.bets : r.nextBets;
-  function settleBets(r, t, d) { // 조원 다수가 고른 쪽이 맞으면 보너스, 동점이면 먼저 고른 쪽
-    if (!r.together) return; const right = d % 2 ? 'odd' : 'even';
-    r.teams.forEach(x => {
-      const a = Object.values(r.bets[x.id] || {}); if (x === t || !a.length) return;
-      const n = a.filter(v => v === 'even').length, pick = n * 2 === a.length ? a[0] : n * 2 > a.length ? 'even' : 'odd';
-      x.hits[1]++; x.guess = { pick, ok: pick === right };
-      if (pick === right) { x.hits[0]++; money(x, RULE.guessBonus, `${t.id + 1}조 주사위 예측 적중`); }
-    });
-  }
   function doRoll(r, t) {
     if (t.roll) return;
-    t.roll = throwDice(); const d = sum(t.roll); t.moved = d; settleBets(r, t, d); let p = t.pos + d;
+    t.roll = throwDice(); const d = sum(t.roll); t.moved = d; let p = t.pos + d;
     if (p >= CELLS.length) { // 출발 칸에 멈춰 수입을 받은 뒤 남은 칸을 간다
       p -= CELLS.length;
       if (t.camp) { const u = units(r, t); r.lap = { camp: t.camp, n: u.n, m: u.m, base: comBase(r), to: p, die: null }; p = 0; } else salary(r, t);
     }
     t.pos = p; bump(r);
   }
-  function startPay(r, now) { go(r, 'pay', now, RULE.speeds[r.speed][r.lap.camp === 'cap' ? 'pay' : 'fixed']); fixRoller(r); if (r.lap.camp === 'cap' && !online(active(r)).length) r.deadline = now + 1000; }
+  const needRoll = r => r.lap.camp === 'cap' && r.lap.n > 0; // 땅이 없는 자본주의 조는 굴릴 것이 없다
+  function startPay(r, now) { go(r, 'pay', now, RULE.speeds[r.speed][needRoll(r) ? 'pay' : 'fixed']); fixRoller(r); if (needRoll(r) && !online(active(r)).length) r.deadline = now + 1000; }
   function endPay(r, now) { const t = active(r); salary(r, t, r.lap.die); t.pos = r.lap.to; enterAct(r, now); }
   function salary(r, t, d = null) {
     const { n, m } = units(r, t); let amt = 0;
-    if (t.camp === 'cap') { amt = n * RULE.capitalPay[d]; money(t, amt, `한 바퀴 수입: 주사위 ${d}, 1개당 ${signed(RULE.capitalPay[d])} × ${n}개`); }
+    if (t.camp === 'cap' && !n) t.log.push({ text: '아직 진영 땅이 없어 한 바퀴 수입이 없음', amt: null });
+    else if (t.camp === 'cap') { amt = n * RULE.capitalPay[d]; money(t, amt, `한 바퀴 수입: 주사위 ${d}, 1개당 ${signed(RULE.capitalPay[d])} × ${n}개`); }
     if (t.camp === 'com') { amt = comBase(r) + RULE.comPer * n; money(t, amt, `한 바퀴 수입: 기본 ${comBase(r)} + ${RULE.comPer} × ${n}개`); }
     if (m) money(t, RULE.neutralPay * m, `비동맹국 수입: ${RULE.neutralPay} × ${m}곳`);
-    if (t.camp) { t.pay = { camp: t.camp, die: d, amt, n }; r.hist.push({ round: r.round, team: t.id, camp: t.camp, amt }); }
+    if (t.camp && (n || t.camp === 'com')) { t.pay = { camp: t.camp, die: d, amt, n }; r.hist.push({ round: r.round, team: t.id, camp: t.camp, amt }); }
   }
   function pickQuiz(r, hide) { // hide: 방금 뽑은 카드가 답을 알려 주는 문제
     const s = stageOf(r), all = QUIZ[s].map((_, i) => i).filter(i => i !== hide); let rest = all.filter(i => !r.used[s].includes(i));
@@ -272,9 +263,9 @@
       t.task = vote('build', `${c.name}에 건물을 지을까요?`, [{ v: 'yes', label: `짓는다 (${RULE.buildCost})` }, { v: 'no', label: '짓지 않는다' }], i);
     else if (c.k === 'conf')
       t.task = vote('conf', '어느 비동맹국으로 이동할까요?', CELLS.map((x, j) => x.k === 'non' ? { v: String(j), label: x.name + (r.own[j] === t.id ? ' (우리 땅)' : r.own[j] >= 0 ? ` (통행료 ${toll(r, t, j)})` : canBuy(r, t, j) ? ` (이동 후 구매 ${x.price})` : ' (이동만)') } : 0).filter(Boolean), i);
-    if (!t.task && stageOf(r) > 0 && !t.camp && !t.picked) {
+    if (!t.task && stageOf(r) > 0 && !units(r, t).n && !t.picked) { // 격화 시기부터 진영 땅이 없는 조는 하나를 골라 살 수 있다
       const o = CELLS.map((x, j) => (x.k === 'cap' || x.k === 'com') && canBuy(r, t, j) ? { v: String(j), label: `${x.name} (${x.price})`, k: x.k } : 0).filter(Boolean);
-      if (o.length) t.task = vote('pick', '진영을 정할 땅을 하나 고르세요', o, i);
+      if (o.length) t.task = vote('pick', t.camp ? '우리 진영의 땅을 하나 골라 사세요' : '진영을 정할 땅을 하나 고르세요', o, i);
     }
     if (!t.task) { // 정할 것이 없는 차례에는 우리 땅 한 곳에 건물을 지을 수 있다
       const o = CELLS.map((x, j) => r.own[j] === t.id && x.k !== 'non' && !r.bld[j] && t.cash >= RULE.buildCost ? { v: String(j), label: `${x.name} (${RULE.buildCost})` } : 0).filter(Boolean);
@@ -289,10 +280,36 @@
     const top = Object.keys(c).filter(v => c[v] === max), mine = k.votes[t.roller];
     return top.length > 1 && top.includes(mine) ? mine : top[0];
   }
+  function fillCamp(r) { // 한쪽 진영의 자리가 모두 차면, 진영이 없는 조는 바로 다른 진영의 땅을 고른다
+    if (r.joined) return; const full = ['cap', 'com'].find(k => campCount(r, k) >= cap(r)); if (!full) return;
+    const ts = r.teams.filter(t => t.members.length && !t.camp);
+    if (ts.length) r.joined = { full, to: full === 'cap' ? 'com' : 'cap', teams: order(r).filter(i => ts.some(t => t.id === i)), picks: [], done: false };
+  }
+  const drafting = r => r.joined.teams.map(i => r.teams[i]).filter(t => t.task && t.task.kind === 'draft' && t.task.done == null);
+  const joinOnly = (r, t) => { t.task = null; t.camp = r.joined.to; t.log.push({ text: `살 수 있는 땅이 없어 ${CAMP[r.joined.to]} 진영에 가입만 함`, amt: null }); r.joined.picks.push({ team: t.id, cell: null }); };
+  function startDraft(r, now) {
+    const to = r.joined.to; r.quiz = null; r.card = null;
+    r.joined.teams.forEach(i => {
+      const t = r.teams[i], o = CELLS.map((x, j) => x.k === to && canBuy(r, t, j) ? { v: String(j), label: `${x.name} (${x.price})` } : 0).filter(Boolean);
+      if (o.length) t.task = vote('draft', `${CAMP[to]} 땅을 하나 고르세요`, o); else joinOnly(r, t);
+    });
+    drafting(r).length ? go(r, 'draft', now) : endDraft(r, now);
+  }
+  function claim(r, t, v) { // 먼저 정한 조가 가져가고, 그 땅은 다른 조의 보기에서 사라진다
+    buy(r, t, +v); t.task.done = v; r.joined.picks.push({ team: t.id, cell: +v });
+    drafting(r).forEach(x => {
+      x.task.opts = x.task.opts.filter(o => o.v !== v); Object.keys(x.task.votes).forEach(n => { if (x.task.votes[n] === v) delete x.task.votes[n]; });
+      if (!x.task.opts.length) joinOnly(r, x);
+    });
+  }
+  function endDraft(r, now) { // 시간 안에 고르지 못한 조는 표가 많은 땅, 표가 없으면 가장 싼 땅
+    for (let t; (t = drafting(r)[0]);) claim(r, t, decide(t) || t.task.opts.slice().sort((a, b) => CELLS[+a.v].price - CELLS[+b.v].price)[0].v);
+    r.joined.done = true; go(r, 'drafted', now);
+  }
   function buy(r, t, i) {
     if (!canBuy(r, t, i)) return false;
     const c = CELLS[i]; r.own[i] = t.id; money(t, -c.price, `${c.name} 구매`);
-    if (!t.camp && c.k !== 'non') { t.camp = c.k; t.log.push({ text: (c.k === 'cap' ? '자본주의' : '공산주의') + ' 진영이 됨', amt: null }); }
+    if (!t.camp && c.k !== 'non') { t.camp = c.k; t.log.push({ text: CAMP[c.k] + ' 진영이 됨', amt: null }); fillCamp(r); }
     return true;
   }
   function resolve(r, now) {
@@ -317,16 +334,17 @@
         if (r.own[j] < 0) buy(r, t, j); else if (r.own[j] !== t.id) payToll(r, t, j);
       }
     }
-    go(r, 'result', now, r.quiz ? RULE.speeds[r.speed].quizResult : 0);
+    go(r, 'result', now, r.quiz ? RULE.speeds[r.speed].quizResult : r.joined ? 6 : 0);
   }
   function finish(r) { r.phase = 'over'; r.step = 'over'; r.deadline = 0; clear(r); bump(r); }
   function next(r, now) {
     const show = now + RULE.showRoll * 1000, t = active(r); // 시간이 다 되면 자동으로 굴리되, 구르는 모습은 보여 준다
     if (r.step === 'order' && r.teams.some(x => x.members.length && !x.first)) { r.teams.forEach(x => { if (x.members.length && !x.first) x.first = throwDice(); }); r.deadline = show; return bump(r); }
     if (r.step === 'roll' && !t.roll) { doRoll(r, t); r.deadline = show; return bump(r); }
-    if (r.step === 'pay' && r.lap.camp === 'cap' && !r.lap.die) { r.lap.die = die(); r.deadline = show; return bump(r); }
+    if (r.step === 'pay' && needRoll(r) && !r.lap.die) { r.lap.die = die(); r.deadline = show; return bump(r); }
     if (r.step === 'order') lineup(r, now); else if (r.step === 'lineup') { r.endAt = now + RULE.playSec * 1000; startRound(r, now); }
-    else if (r.step === 'event') nextTurn(r, now); else if (r.step === 'roll') r.lap ? startPay(r, now) : enterAct(r, now); else if (r.step === 'pay') endPay(r, now); else if (r.step === 'act') resolve(r, now); else if (r.step === 'result') nextTurn(r, now);
+    else if (r.step === 'event') nextTurn(r, now); else if (r.step === 'roll') r.lap ? startPay(r, now) : enterAct(r, now); else if (r.step === 'pay') endPay(r, now); else if (r.step === 'act') resolve(r, now);
+    else if (r.step === 'result') r.joined ? startDraft(r, now) : nextTurn(r, now); else if (r.step === 'draft') endDraft(r, now); else if (r.step === 'drafted') nextTurn(r, now);
   }
   const answering = r => r.teams.filter(x => x.id === r.cur || r.together);
   function allDone(r) {
@@ -341,10 +359,12 @@
       t.first = throwDice(); bump(r); if (r.teams.every(x => x.first || !online(x).length)) r.deadline = Math.min(r.deadline, now + 2500);
     }
     if (msg.t === 'roll' && r.step === 'roll' && mine && t.roller === m.nick && !t.roll) { doRoll(r, t); r.deadline = now + RULE.showRoll * 1000; }
-    if (msg.t === 'roll' && r.step === 'pay' && mine && t.roller === m.nick && r.lap.camp === 'cap' && !r.lap.die) { r.lap.die = die(); r.deadline = now + RULE.showRoll * 1000; bump(r); }
-    if (msg.t === 'guess' && !mine && (msg.v === 'even' || msg.v === 'odd')) {
-      const g = guessFor(r); if (g == null || g === t.id) return;
-      const box = betBox(r), a = box[t.id] = box[t.id] || {}; if (a[m.nick] !== msg.v) { a[m.nick] = msg.v; bump(r); } return;
+    if (msg.t === 'roll' && r.step === 'pay' && mine && t.roller === m.nick && needRoll(r) && !r.lap.die) { r.lap.die = die(); r.deadline = now + RULE.showRoll * 1000; bump(r); }
+    if (r.step === 'draft' && msg.t === 'vote' && k && k.kind === 'draft' && k.done == null && k.opts.some(o => o.v === msg.v)) {
+      k.votes[m.nick] = msg.v; const on = online(t), n = Object.values(k.votes).filter(v => v === msg.v).length;
+      if (n * 2 > on.length) claim(r, t, msg.v); else if (on.every(x => k.votes[x.nick] != null)) claim(r, t, decide(t));
+      if (!drafting(r).length) r.deadline = Math.min(r.deadline, now + 800);
+      return bump(r);
     }
     if (r.step !== 'act') return;
     if (msg.t === 'vote' && mine && k && k.opts.some(o => o.v === msg.v)) { k.votes[m.nick] = msg.v; bump(r); }
@@ -366,16 +386,16 @@
   // 화면에 보낼 정보만 추린다. 정답은 결과 단계에서만 보낸다.
   function view(r, now, token) {
     const f = token ? find(r, token) : null, open = r.step === 'result', q = r.quiz && QUIZ[r.quiz.s][r.quiz.i];
-    const who = r.quiz ? answering(r) : [], gf = r.phase === 'play' || r.phase === 'paused' ? guessFor(r) : null, bx = r.round ? betBox(r) : {}, all = Object.values(bx).flatMap(a => Object.values(a));
+    const who = r.quiz ? answering(r) : [];
     return {
-      v: r.v, code: r.code, phase: r.phase, page: r.page, step: r.step, round: r.round, rounds: r.rounds, cur: r.cur, order: order(r), stage: STAGE[stageOf(r)], late: stageOf(r) === 2, together: r.together, event: r.event, card: r.card && { name: r.card.name, text: r.card.text, fx: r.card.fx }, lap: r.lap, own: r.own, bld: r.bld, hist: r.hist,
-      left: r.phase === 'paused' ? r.left : Math.max(0, r.deadline - now), total: r.total || 0, game: r.phase === 'paused' ? r.endLeft : r.endAt - now, campMax: cap(r), guess: gf == null ? null : { team: gf, even: all.filter(x => x === 'even').length, odd: all.filter(x => x === 'odd').length },
+      v: r.v, code: r.code, phase: r.phase, page: r.page, step: r.step, round: r.round, rounds: r.rounds || target(r), notice: r.notice, cur: r.cur, order: order(r), stage: STAGE[stageOf(r)], late: stageOf(r) === 2, together: r.together, event: r.event, card: r.card && { name: r.card.name, text: r.card.text, fx: r.card.fx }, lap: r.lap, joined: r.joined, own: r.own, bld: r.bld, hist: r.hist,
+      left: r.phase === 'paused' ? r.left : Math.max(0, r.deadline - now), total: r.total || 0, game: r.phase === 'paused' ? r.endLeft : r.endAt - now, campMax: cap(r), 
       quiz: q && { q: q.q, o: q.o, p: q.p, a: open ? q.a : null, why: open ? q.why : null, got: who.reduce((s, x) => s + Object.keys(r.quiz.ans[x.id] || {}).length, 0), of: who.reduce((s, x) => s + online(x).length, 0), sc: r.quiz.sc },
       teams: r.teams.map(t => {
         const k = t.task, u = units(r, t);
-        return { id: t.id, code: t.code, members: t.members.map(m => ({ nick: m.nick, on: m.on })), pos: t.pos, moved: t.moved, cash: t.cash, camp: t.camp, asset: asset(r, t), skip: t.skip, free: t.free, first: t.first, tie: t.tie, roll: t.roll, roller: t.roller, resting: t.resting, pay: t.pay, log: t.log, units: u.n, neutral: u.m, quizLog: t.quizLog, hits: t.hits, guess: t.guess, task: k && { kind: k.kind, title: k.title, opts: k.opts, cell: k.cell, done: k.done, votes: k.votes } };
+        return { id: t.id, code: t.code, members: t.members.map(m => ({ nick: m.nick, on: m.on })), pos: t.pos, moved: t.moved, cash: t.cash, camp: t.camp, asset: asset(r, t), skip: t.skip, free: t.free, first: t.first, tie: t.tie, roll: t.roll, roller: t.roller, resting: t.resting, pay: t.pay, log: t.log, units: u.n, neutral: u.m, quizLog: t.quizLog, task: k && { kind: k.kind, title: k.title, opts: k.opts, cell: k.cell, done: k.done, votes: k.votes } };
       }),
-      me: f && { team: f.t.id, nick: f.m.nick, bet: gf != null && (bx[f.t.id] || {})[f.m.nick] || null, ans: r.quiz && r.quiz.ans[f.t.id] && r.quiz.ans[f.t.id][f.m.nick] != null ? r.quiz.ans[f.t.id][f.m.nick] : null, vote: f.t.task && f.t.task.votes[f.m.nick] != null ? f.t.task.votes[f.m.nick] : null }
+      me: f && { team: f.t.id, nick: f.m.nick, ans: r.quiz && r.quiz.ans[f.t.id] && r.quiz.ans[f.t.id][f.m.nick] != null ? r.quiz.ans[f.t.id][f.m.nick] : null, vote: f.t.task && f.t.task.votes[f.m.nick] != null ? f.t.task.votes[f.m.nick] : null }
     };
   }
   return { RULE, GUIDE, CELLS, EVENTS, CARDS, QUIZ, DISCUSS, createRoom, join, act, control, tick, view, setOnline, find };
